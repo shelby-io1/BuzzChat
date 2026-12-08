@@ -1,0 +1,6 @@
+{
+  "name": "ChatFlow",
+  "description": "An editorial real-time desktop and mobile messaging application built with React, TypeScript, Tailwind CSS, and Supabase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

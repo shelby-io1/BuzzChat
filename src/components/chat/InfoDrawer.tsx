@@ -1,0 +1,679 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  Check,
+  Download,
+  FileText,
+  LogOut,
+  MessageSquare,
+  Pencil,
+  Shield,
+  ShieldOff,
+  Trash2,
+  UserMinus,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { contactService } from '../../services/contactService';
+import { conversationService } from '../../services/conversationService';
+import { storageService } from '../../services/storageService';
+import { Avatar } from '../ui/Avatar';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { formatConversationDate, formatFileSize, formatLastSeen, isSafeUrl } from '../../utils/formatters';
+import { getConversationDisplay } from '../../utils/conversationHelpers';
+import { useToast } from '../../contexts/ToastContext';
+import type { Attachment, Contact, Conversation, ConversationMember, Profile } from '../../types/chat';
+
+interface InfoDrawerProps {
+  open: boolean;
+  conversation: Conversation | null;
+  inspectedProfile: Profile | null;
+  attachments: Attachment[];
+  contactsMap: Map<string, Contact>;
+  currentUserId: string;
+  onlineUserIds: Set<string>;
+  onClose: () => void;
+  onRefreshConversations: () => Promise<void>;
+  onOpenAttachment: (attachment: Attachment) => void;
+  onStartDirectChat: (userId: string) => Promise<void>;
+  onLeftOrDeletedConversation: () => void;
+}
+
+export const InfoDrawer: React.FC<InfoDrawerProps> = ({
+  open,
+  conversation,
+  inspectedProfile,
+  attachments,
+  contactsMap,
+  currentUserId,
+  onlineUserIds,
+  onClose,
+  onRefreshConversations,
+  onOpenAttachment,
+  onStartDirectChat,
+  onLeftOrDeletedConversation,
+}) => {
+  const { showToast } = useToast();
+  const groupAvatarInputRef = useRef<HTMLInputElement>(null);
+
+  const [editingGroup, setEditingGroup] = useState(false);
+  const [groupTitle, setGroupTitle] = useState('');
+  const [groupDesc, setGroupDesc] = useState('');
+  const [savingGroup, setSavingGroup] = useState(false);
+
+  const [addingMemberOpen, setAddingMemberOpen] = useState(false);
+  const [memberSearch, setMemberSearch] = useState('');
+  const [candidateUsers, setCandidateUsers] = useState<Profile[]>([]);
+
+  const [memberToRemove, setMemberToRemove] = useState<ConversationMember | null>(null);
+  const [confirmLeaveGroup, setConfirmLeaveGroup] = useState(false);
+  const [confirmDeleteGroup, setConfirmDeleteGroup] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (conversation) {
+      setGroupTitle(conversation.title ?? '');
+      setGroupDesc(conversation.description ?? '');
+      setEditingGroup(false);
+      setAddingMemberOpen(false);
+    }
+  }, [conversation?.id, conversation?.title, conversation?.description]);
+
+  useEffect(() => {
+    if (!addingMemberOpen || !conversation) return;
+    let active = true;
+    const existingIds = new Set(conversation.members.map((m) => m.user_id));
+    contactService.searchDirectoryUsers(memberSearch, currentUserId).then((users) => {
+      if (active) {
+        setCandidateUsers(users.filter((u) => !existingIds.has(u.id)));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [addingMemberOpen, memberSearch, conversation, currentUserId]);
+
+  if (!open) return null;
+
+  // Profile Inspection Mode (e.g. from Contacts pane when no conversation is targeted)
+  if (!conversation && inspectedProfile) {
+    const isOnline = onlineUserIds.has(inspectedProfile.id);
+    return (
+      <aside
+        aria-label="Profile details"
+        className="flex h-full w-full lg:w-80 shrink-0 flex-col border-l border-[var(--cf-border)] bg-[var(--cf-surface)]"
+      >
+        <div className="flex items-center justify-between border-b border-[var(--cf-border)] px-4 py-3.5">
+          <h2 className="font-serif-editorial text-base font-semibold text-[var(--cf-ink)]">
+            Contact Details
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close panel"
+            className="rounded-lg p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+          <div className="flex flex-col items-center text-center">
+            <Avatar
+              name={inspectedProfile.full_name}
+              src={inspectedProfile.avatar_url}
+              size="xl"
+              isOnline={isOnline}
+            />
+            <h3 className="mt-3 font-serif-editorial text-lg font-semibold text-[var(--cf-ink)]">
+              {inspectedProfile.full_name}
+            </h3>
+            <p className="text-xs text-[var(--cf-muted)]">
+              @{inspectedProfile.username} ·{' '}
+              {isOnline ? 'Online' : formatLastSeen(inspectedProfile.last_seen_at)}
+            </p>
+            <button
+              type="button"
+              onClick={() => void onStartDirectChat(inspectedProfile.id)}
+              className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[var(--cf-accent)] px-4 py-2 text-xs font-medium text-[#F5F0E5] hover:bg-[var(--cf-accent-hover)] transition-colors"
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              <span>Send Message</span>
+            </button>
+          </div>
+
+          <div className="border-t border-[var(--cf-border)] pt-4">
+            <h4 className="text-xs font-semibold text-[var(--cf-muted)]">About</h4>
+            <p className="mt-1.5 text-sm leading-relaxed text-[var(--cf-ink)]">
+              {inspectedProfile.bio || 'No status bio set.'}
+            </p>
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  if (!conversation) return null;
+
+  const display = getConversationDisplay(conversation, currentUserId, contactsMap);
+  const images = attachments.filter((a) => a.kind === 'image');
+  const documents = attachments.filter((a) => a.kind === 'document');
+
+  const handleSaveGroupMeta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!groupTitle.trim()) return;
+    setSavingGroup(true);
+    try {
+      await conversationService.updateGroupMetadata(conversation.id, {
+        title: groupTitle,
+        description: groupDesc,
+      });
+      await onRefreshConversations();
+      setEditingGroup(false);
+      showToast('Group information updated.', 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to update group.',
+        'error'
+      );
+    } finally {
+      setSavingGroup(false);
+    }
+  };
+
+  const handleGroupAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusy(true);
+    try {
+      const url = await storageService.uploadAvatar(`group_${conversation.id}`, file);
+      await conversationService.updateGroupMetadata(conversation.id, {
+        avatar_url: url,
+      });
+      await onRefreshConversations();
+      showToast('Group photo updated.', 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to upload group photo.',
+        'error'
+      );
+    } finally {
+      setBusy(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleAddMember = async (userId: string) => {
+    setBusy(true);
+    try {
+      await conversationService.addGroupMembers(conversation.id, [userId]);
+      await onRefreshConversations();
+      showToast('Participant added.', 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to add member.',
+        'error'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleRole = async (member: ConversationMember) => {
+    const nextRole = member.role === 'admin' ? 'member' : 'admin';
+    setBusy(true);
+    try {
+      await conversationService.updateMemberRole(
+        conversation.id,
+        member.user_id,
+        nextRole
+      );
+      await onRefreshConversations();
+      showToast(
+        nextRole === 'admin' ? 'Promoted to group admin.' : 'Admin role removed.',
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not update role.',
+        'error'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmRemoveMember = async () => {
+    if (!memberToRemove) return;
+    setBusy(true);
+    try {
+      await conversationService.removeMember(conversation.id, memberToRemove.user_id);
+      await onRefreshConversations();
+      setMemberToRemove(null);
+      showToast('Participant removed.', 'info');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to remove participant.',
+        'error'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLeaveGroup = async () => {
+    setBusy(true);
+    try {
+      await conversationService.removeMember(conversation.id, currentUserId);
+      setConfirmLeaveGroup(false);
+      onLeftOrDeletedConversation();
+      showToast('You left the group.', 'info');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to leave group.',
+        'error'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteGroup = async () => {
+    setBusy(true);
+    try {
+      await conversationService.deleteConversation(conversation.id);
+      setConfirmDeleteGroup(false);
+      onLeftOrDeletedConversation();
+      showToast('Group deleted.', 'info');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to delete group.',
+        'error'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <aside
+      aria-label="Conversation details"
+      className="flex h-full w-full lg:w-80 shrink-0 flex-col border-l border-[var(--cf-border)] bg-[var(--cf-surface)]"
+    >
+      <div className="flex items-center justify-between border-b border-[var(--cf-border)] px-4 py-3.5">
+        <h2 className="font-serif-editorial text-base font-semibold text-[var(--cf-ink)]">
+          {display.isGroup ? 'Group Details' : 'Contact Info'}
+        </h2>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close details panel"
+          className="rounded-lg p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)]"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto divide-y divide-[var(--cf-border)]">
+        {/* Identity Summary */}
+        <section className="p-5">
+          <div className="flex flex-col items-center text-center">
+            <div className="relative">
+              <Avatar
+                name={display.title}
+                src={display.avatarUrl}
+                size="xl"
+                isGroup={display.isGroup}
+                isOnline={
+                  !display.isGroup &&
+                  Boolean(display.otherProfile && onlineUserIds.has(display.otherProfile.id))
+                }
+              />
+              {display.isGroup && display.isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => groupAvatarInputRef.current?.click()}
+                    aria-label="Change group photo"
+                    className="absolute bottom-0 right-0 flex h-8 w-8 items-center justify-center rounded-full border border-[var(--cf-border)] bg-[var(--cf-accent)] text-[#F5F0E5] hover:bg-[var(--cf-accent-hover)]"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                  </button>
+                  <input
+                    ref={groupAvatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleGroupAvatarChange}
+                    className="hidden"
+                  />
+                </>
+              )}
+            </div>
+
+            {editingGroup ? (
+              <form onSubmit={handleSaveGroupMeta} className="mt-4 w-full space-y-2.5 text-left">
+                <input
+                  type="text"
+                  required
+                  value={groupTitle}
+                  onChange={(e) => setGroupTitle(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-1.5 text-sm text-[var(--cf-ink)] focus:border-[var(--cf-accent)] focus:outline-none"
+                />
+                <textarea
+                  rows={2}
+                  value={groupDesc}
+                  onChange={(e) => setGroupDesc(e.target.value)}
+                  placeholder="Group description..."
+                  className="w-full resize-none rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-1.5 text-xs text-[var(--cf-ink)] focus:border-[var(--cf-accent)] focus:outline-none"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingGroup(false)}
+                    className="rounded px-2.5 py-1 text-xs text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingGroup}
+                    className="inline-flex items-center gap-1 rounded bg-[var(--cf-accent)] px-3 py-1 text-xs font-medium text-[#F5F0E5]"
+                  >
+                    <Check className="h-3 w-3" />
+                    <span>{savingGroup ? 'Saving...' : 'Save'}</span>
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div className="mt-3 flex items-center gap-1.5">
+                  <h3 className="font-serif-editorial text-lg font-semibold text-[var(--cf-ink)]">
+                    {display.title}
+                  </h3>
+                  {display.isGroup && display.isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingGroup(true)}
+                      aria-label="Edit group info"
+                      className="rounded p-1 text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--cf-muted)]">
+                  {display.subtitle}
+                </p>
+                {display.isGroup ? (
+                  <p className="mt-2.5 text-xs leading-relaxed text-[var(--cf-muted)]">
+                    {conversation.description || 'No group description provided.'}
+                  </p>
+                ) : (
+                  <p className="mt-2.5 text-xs leading-relaxed text-[var(--cf-muted)]">
+                    {display.otherProfile?.bio || 'No status bio set.'}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        </section>
+
+        {/* Shared Media Grid */}
+        <section className="p-4 space-y-2.5">
+          <div className="flex items-center justify-between text-xs font-semibold text-[var(--cf-muted)]">
+            <span>Shared Media</span>
+            <span className="tabular-nums">{images.length}</span>
+          </div>
+          {images.length === 0 ? (
+            <p className="text-xs text-[var(--cf-muted)]">No images shared yet.</p>
+          ) : (
+            <div className="grid grid-cols-3 gap-1.5">
+              {images.slice(0, 9).map((img) =>
+                isSafeUrl(img.signed_url) ? (
+                  <button
+                    key={img.id}
+                    type="button"
+                    onClick={() => onOpenAttachment(img)}
+                    className="aspect-square overflow-hidden rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] hover:opacity-90"
+                  >
+                    <img
+                      src={img.signed_url}
+                      alt={img.file_name}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  </button>
+                ) : null
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Shared Documents */}
+        <section className="p-4 space-y-2.5">
+          <div className="flex items-center justify-between text-xs font-semibold text-[var(--cf-muted)]">
+            <span>Shared Documents</span>
+            <span className="tabular-nums">{documents.length}</span>
+          </div>
+          {documents.length === 0 ? (
+            <p className="text-xs text-[var(--cf-muted)]">No documents shared yet.</p>
+          ) : (
+            <div className="space-y-2">
+              {documents.slice(0, 8).map((doc) => (
+                <div
+                  key={doc.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <FileText className="h-4 w-4 shrink-0 text-[var(--cf-accent)]" />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-[var(--cf-ink)]">
+                        {doc.file_name}
+                      </p>
+                      <p className="tabular-nums text-[11px] text-[var(--cf-muted)]">
+                        {formatFileSize(doc.file_size)} ·{' '}
+                        {formatConversationDate(doc.created_at)}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void storageService.downloadAttachment(
+                        doc.storage_path,
+                        doc.file_name
+                      )
+                    }
+                    aria-label={`Download ${doc.file_name}`}
+                    className="rounded p-1 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Group Members & Admin Controls */}
+        {display.isGroup && (
+          <section className="p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[var(--cf-muted)]">
+                Participants ({conversation.members.length})
+              </span>
+              {display.isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setAddingMemberOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[var(--cf-accent)] hover:bg-[var(--cf-canvas)]"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>{addingMemberOpen ? 'Done' : 'Add'}</span>
+                </button>
+              )}
+            </div>
+
+            {addingMemberOpen && display.isAdmin && (
+              <div className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-2.5 space-y-2">
+                <input
+                  type="search"
+                  value={memberSearch}
+                  onChange={(e) => setMemberSearch(e.target.value)}
+                  placeholder="Search users to add..."
+                  className="w-full rounded border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2.5 py-1.5 text-xs text-[var(--cf-ink)] focus:border-[var(--cf-accent)] focus:outline-none"
+                />
+                <div className="max-h-36 overflow-y-auto divide-y divide-[var(--cf-border)]/60">
+                  {candidateUsers.length === 0 ? (
+                    <p className="py-2 text-center text-[11px] text-[var(--cf-muted)]">
+                      No additional users found
+                    </p>
+                  ) : (
+                    candidateUsers.map((u) => (
+                      <button
+                        key={u.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleAddMember(u.id)}
+                        className="flex w-full items-center justify-between gap-2 py-1.5 px-1 text-left text-xs hover:bg-[var(--cf-surface)]"
+                      >
+                        <span className="truncate font-medium">{u.full_name}</span>
+                        <span className="text-[var(--cf-accent)]">Add</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              {conversation.members.map((member) => {
+                const p = member.profile;
+                if (!p) return null;
+                const isSelf = member.user_id === currentUserId;
+                return (
+                  <div
+                    key={member.user_id}
+                    className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-[var(--cf-canvas)]"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Avatar
+                        name={p.full_name}
+                        src={p.avatar_url}
+                        size="xs"
+                        isOnline={onlineUserIds.has(p.id)}
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-medium text-[var(--cf-ink)]">
+                          {p.full_name} {isSelf ? '(You)' : ''}
+                        </p>
+                        <p className="truncate text-[11px] text-[var(--cf-muted)]">
+                          @{p.username}
+                          {member.role === 'admin' ? ' · Admin' : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    {display.isAdmin && !isSelf && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleToggleRole(member)}
+                          title={
+                            member.role === 'admin'
+                              ? 'Remove admin role'
+                              : 'Make group admin'
+                          }
+                          aria-label={
+                            member.role === 'admin'
+                              ? `Demote ${p.full_name}`
+                              : `Promote ${p.full_name}`
+                          }
+                          className="rounded p-1 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+                        >
+                          {member.role === 'admin' ? (
+                            <ShieldOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Shield className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setMemberToRemove(member)}
+                          title="Remove from group"
+                          aria-label={`Remove ${p.full_name}`}
+                          className="rounded p-1 text-[var(--cf-muted)] hover:bg-[var(--cf-danger-bg)] hover:text-[var(--cf-danger)]"
+                        >
+                          <UserMinus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="pt-2 space-y-2">
+              <button
+                type="button"
+                onClick={() => setConfirmLeaveGroup(true)}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Leave Group</span>
+              </button>
+
+              {display.isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteGroup(true)}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--cf-danger)]/40 bg-[var(--cf-danger-bg)] px-3 py-2 text-xs font-medium text-[var(--cf-danger)] hover:opacity-90"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete Group</span>
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={Boolean(memberToRemove)}
+        title="Remove participant"
+        description={`Remove ${memberToRemove?.profile?.full_name || 'this member'} from ${display.title}?`}
+        confirmLabel="Remove"
+        destructive
+        loading={busy}
+        onConfirm={handleConfirmRemoveMember}
+        onCancel={() => setMemberToRemove(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmLeaveGroup}
+        title="Leave group"
+        description={`Leave ${display.title}? You will no longer receive messages from this group unless re-invited by an admin.`}
+        confirmLabel="Leave Group"
+        destructive
+        loading={busy}
+        onConfirm={handleLeaveGroup}
+        onCancel={() => setConfirmLeaveGroup(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmDeleteGroup}
+        title="Delete group"
+        description={`Permanently delete ${display.title} and all messages for every participant? This cannot be undone.`}
+        confirmLabel="Delete Group"
+        destructive
+        loading={busy}
+        onConfirm={handleDeleteGroup}
+        onCancel={() => setConfirmDeleteGroup(false)}
+      />
+    </aside>
+  );
+};

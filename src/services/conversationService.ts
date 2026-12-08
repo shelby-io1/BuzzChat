@@ -1,0 +1,171 @@
+import { getSupabaseClient } from '../lib/supabase';
+import type { Conversation, ConversationMember, MemberRole } from '../types/chat';
+
+interface RawConversationRow {
+  id: string;
+  type: 'direct' | 'group';
+  title: string | null;
+  description: string;
+  avatar_url: string | null;
+  created_by: string;
+  last_message_at: string;
+  last_message_preview: string | null;
+  created_at: string;
+  updated_at: string;
+  conversation_members: Array<
+    ConversationMember & {
+      profile: ConversationMember['profile'];
+    }
+  >;
+}
+
+export const conversationService = {
+  async listConversations(currentUserId: string): Promise<Conversation[]> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase
+      .from('conversations')
+      .select(
+        `
+        *,
+        conversation_members (
+          *,
+          profile:profiles (*)
+        )
+      `
+      )
+      .order('last_message_at', { ascending: false });
+
+    if (error) throw error;
+    const rows = (data ?? []) as RawConversationRow[];
+
+    // Fetch unread counts efficiently in parallel per conversation membership
+    const conversations = await Promise.all(
+      rows.map(async (row) => {
+        const myMembership = row.conversation_members.find((m) => m.user_id === currentUserId);
+        let unreadCount = 0;
+
+        if (myMembership) {
+          const { count } = await supabase
+            .from('messages')
+            .select('id', { count: 'exact', head: true })
+            .eq('conversation_id', row.id)
+            .neq('sender_id', currentUserId)
+            .is('deleted_at', null)
+            .gt('created_at', myMembership.last_read_at);
+          unreadCount = count ?? 0;
+        }
+
+        return {
+          id: row.id,
+          type: row.type,
+          title: row.title,
+          description: row.description,
+          avatar_url: row.avatar_url,
+          created_by: row.created_by,
+          last_message_at: row.last_message_at,
+          last_message_preview: row.last_message_preview,
+          created_at: row.created_at,
+          updated_at: row.updated_at,
+          members: row.conversation_members,
+          unread_count: unreadCount,
+        } satisfies Conversation;
+      })
+    );
+
+    return conversations;
+  },
+
+  async createOrGetDirectConversation(targetUserId: string): Promise<string> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('create_direct_conversation', {
+      target_user_id: targetUserId,
+    });
+    if (error) throw error;
+    return data as string;
+  },
+
+  async createGroupConversation(params: {
+    title: string;
+    description: string;
+    memberIds: string[];
+  }): Promise<string> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('create_group_conversation', {
+      p_title: params.title.trim(),
+      p_description: params.description.trim(),
+      p_member_ids: params.memberIds,
+    });
+    if (error) throw error;
+    return data as string;
+  },
+
+  async updateGroupMetadata(
+    conversationId: string,
+    updates: { title?: string; description?: string; avatar_url?: string | null }
+  ) {
+    const supabase = getSupabaseClient();
+    const payload: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (typeof updates.title === 'string') payload.title = updates.title.trim();
+    if (typeof updates.description === 'string') payload.description = updates.description.trim();
+    if (updates.avatar_url !== undefined) payload.avatar_url = updates.avatar_url;
+
+    const { error } = await supabase
+      .from('conversations')
+      .update(payload)
+      .eq('id', conversationId);
+    if (error) throw error;
+  },
+
+  async updateMemberPreferences(
+    conversationId: string,
+    userId: string,
+    updates: Partial<Pick<ConversationMember, 'is_pinned' | 'is_archived' | 'is_muted' | 'last_read_at'>>
+  ) {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase
+      .from('conversation_members')
+      .update(updates)
+      .eq('conversation_id', conversationId)
+      .eq('user_id', userId);
+    if (error) throw error;
+  },
+
+  async addGroupMembers(conversationId: string, userIds: string[]) {
+    const supabase = getSupabaseClient();
+    const rows = userIds.map((user_id) => ({
+      conversation_id: conversationId,
+      user_id,
+      role: 'member' as MemberRole,
+    }));
+    const { error } = await supabase
+      .from('conversation_members')
+      .upsert(rows, { onConflict: 'conversation_id,user_id' });
+    if (error) throw error;
+  },
+
+  async removeMember(conversationId: string, userId: string) {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase
+      .from('conversation_members')
+      .delete()
+      .eq('conversation_id', conversationId)
+      .eq('user_id', userId);
+    if (error) throw error;
+  },
+
+  async updateMemberRole(conversationId: string, userId: string, role: MemberRole) {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase
+      .from('conversation_members')
+      .update({ role })
+      .eq('conversation_id', conversationId)
+      .eq('user_id', userId);
+    if (error) throw error;
+  },
+
+  async deleteConversation(conversationId: string) {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.from('conversations').delete().eq('id', conversationId);
+    if (error) throw error;
+  },
+};

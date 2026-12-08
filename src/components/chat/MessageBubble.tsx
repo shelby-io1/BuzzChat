@@ -1,0 +1,410 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  CheckCheck,
+  Download,
+  FileText,
+  Pencil,
+  Reply,
+  SmilePlus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { formatFileSize, formatMessageTime, isSafeUrl } from '../../utils/formatters';
+import { storageService } from '../../services/storageService';
+import type { Attachment, Message, MessageReaction } from '../../types/chat';
+
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '🙏', '🎉'];
+
+interface MessageBubbleProps {
+  message: Message;
+  isOwn: boolean;
+  isGroup: boolean;
+  highlighted: boolean;
+  currentUserId: string;
+  otherMemberIds: string[];
+  showReadReceipts: boolean;
+  onReply: (message: Message) => void;
+  onEdit: (messageId: string, nextContent: string) => Promise<void>;
+  onRequestDelete: (message: Message) => void;
+  onToggleReaction: (messageId: string, emoji: string, alreadyReacted: boolean) => void;
+  onOpenAttachment: (attachment: Attachment, message: Message) => void;
+  onJumpToMessage: (messageId: string) => void;
+}
+
+export const MessageBubble: React.FC<MessageBubbleProps> = ({
+  message,
+  isOwn,
+  isGroup,
+  highlighted,
+  currentUserId,
+  otherMemberIds,
+  showReadReceipts,
+  onReply,
+  onEdit,
+  onRequestDelete,
+  onToggleReaction,
+  onOpenAttachment,
+  onJumpToMessage,
+}) => {
+  const [editing, setEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState(message.content);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [showReactionPicker, setShowReactionPicker] = useState(false);
+
+  useEffect(() => {
+    if (!showReactionPicker) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowReactionPicker(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showReactionPicker]);
+
+  const isDeleted = Boolean(message.deleted_at);
+
+  const groupedReactions = useMemo(() => {
+    const map = new Map<string, { count: number; reactedByMe: boolean }>();
+    (message.reactions ?? []).forEach((r: MessageReaction) => {
+      const entry = map.get(r.emoji) ?? { count: 0, reactedByMe: false };
+      entry.count += 1;
+      if (r.user_id === currentUserId) entry.reactedByMe = true;
+      map.set(r.emoji, entry);
+    });
+    return Array.from(map.entries());
+  }, [message.reactions, currentUserId]);
+
+  const receiptState = useMemo(() => {
+    if (!isOwn || isDeleted) return null;
+    if (message.optimistic_status === 'sending') return 'sending';
+    if (message.optimistic_status === 'failed') return 'failed';
+
+    const receipts = (message.receipts ?? []).filter((r) => r.user_id !== currentUserId);
+    if (
+      showReadReceipts &&
+      otherMemberIds.length > 0 &&
+      receipts.some((r) => Boolean(r.read_at))
+    ) {
+      return 'read';
+    }
+    if (receipts.length > 0) {
+      return 'delivered';
+    }
+    return 'sent';
+  }, [
+    isOwn,
+    isDeleted,
+    message.optimistic_status,
+    message.receipts,
+    currentUserId,
+    otherMemberIds.length,
+    showReadReceipts,
+  ]);
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = editDraft.trim();
+    if (!trimmed || trimmed === message.content) {
+      setEditing(false);
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      await onEdit(message.id, trimmed);
+      setEditing(false);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  return (
+    <div
+      id={`msg-${message.id}`}
+      className={`group flex flex-col ${isOwn ? 'items-end' : 'items-start'} ${
+        highlighted ? 'rounded-lg bg-[var(--cf-accent)]/10 px-2 py-1 transition-colors' : ''
+      }`}
+    >
+      <div
+        className={`relative flex max-w-[88%] sm:max-w-[75%] md:max-w-[65ch] flex-col gap-1 ${
+          isOwn ? 'items-end sm:flex-row-reverse sm:items-end sm:gap-2' : 'items-start sm:flex-row sm:items-end sm:gap-2'
+        }`}
+      >
+        {/* Bubble Surface */}
+        <div
+          className={`rounded-xl px-3.5 py-2.5 border ${
+            isOwn
+              ? 'border-[#303D32] bg-[var(--cf-bubble-out)] text-[var(--cf-bubble-out-ink)]'
+              : 'border-[var(--cf-border)] bg-[var(--cf-bubble-in)] text-[var(--cf-bubble-in-ink)]'
+          }`}
+        >
+          {/* Group Sender Name */}
+          {!isOwn && isGroup && message.sender && (
+            <p className="mb-1 text-xs font-semibold text-[var(--cf-accent)] dark:text-[#9BB48D]">
+              {message.sender.full_name}
+            </p>
+          )}
+
+          {/* Quoted Reply Preview */}
+          {!isDeleted && message.reply_to && (
+            <button
+              type="button"
+              onClick={() => onJumpToMessage(message.reply_to!.id)}
+              className={`mb-2 block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-opacity hover:opacity-90 ${
+                isOwn
+                  ? 'bg-[#F5F0E5]/10 text-[#E9E2D0]'
+                  : 'bg-[var(--cf-canvas)] text-[var(--cf-ink)]'
+              }`}
+            >
+              <span className="block font-semibold">
+                {message.reply_to.sender?.full_name || 'Original message'}
+              </span>
+              <span className="mt-0.5 block truncate opacity-80">
+                {message.reply_to.deleted_at
+                  ? 'Message deleted'
+                  : message.reply_to.content || 'Attachment'}
+              </span>
+            </button>
+          )}
+
+          {/* Deleted Tombstone */}
+          {isDeleted ? (
+            <p className="text-sm italic opacity-75">This message was deleted.</p>
+          ) : editing ? (
+            <form onSubmit={handleSaveEdit} className="space-y-2 w-full min-w-[200px] sm:min-w-[240px]">
+              <textarea
+                rows={2}
+                value={editDraft}
+                onChange={(e) => setEditDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setEditing(false);
+                    setEditDraft(message.content);
+                  }
+                }}
+                autoFocus
+                className="w-full resize-none rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-sm text-[var(--cf-ink)] focus:border-[var(--cf-accent)] focus:outline-none"
+              />
+              <div className="flex justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditing(false);
+                    setEditDraft(message.content);
+                  }}
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs opacity-85 hover:opacity-100"
+                >
+                  <X className="h-3 w-3" />
+                  <span>Cancel</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="inline-flex items-center gap-1 rounded bg-[var(--cf-accent)] px-2.5 py-1 text-xs font-medium text-[#F5F0E5] hover:bg-[var(--cf-accent-hover)] disabled:opacity-50"
+                >
+                  <Check className="h-3 w-3" />
+                  <span>{savingEdit ? 'Saving...' : 'Save'}</span>
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              {/* Attachments */}
+              {message.attachments && message.attachments.length > 0 && (
+                <div className="mb-1.5 space-y-2">
+                  {message.attachments.map((att) =>
+                    att.kind === 'image' && isSafeUrl(att.signed_url) ? (
+                      <button
+                        key={att.id}
+                        type="button"
+                        onClick={() => onOpenAttachment(att, message)}
+                        className="block overflow-hidden rounded-lg border border-black/10 focus-visible:outline-2 focus-visible:outline-[#F5F0E5]"
+                      >
+                        <img
+                          src={att.signed_url}
+                          alt={att.file_name}
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          className="max-h-64 w-auto max-w-full object-cover"
+                        />
+                      </button>
+                    ) : (
+                      <div
+                        key={att.id}
+                        className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2 ${
+                          isOwn
+                            ? 'border-[#F5F0E5]/20 bg-[#F5F0E5]/10'
+                            : 'border-[var(--cf-border)] bg-[var(--cf-canvas)]'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <FileText className="h-5 w-5 shrink-0 opacity-85" />
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-medium">
+                              {att.file_name}
+                            </p>
+                            <p className="tabular-nums text-[11px] opacity-75">
+                              {formatFileSize(att.file_size)}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void storageService.downloadAttachment(
+                              att.storage_path,
+                              att.file_name
+                            )
+                          }
+                          title="Download file"
+                          aria-label={`Download ${att.file_name}`}
+                          className="rounded-md p-1.5 hover:bg-black/10 transition-colors"
+                        >
+                          <Download className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
+
+              {/* Message Text */}
+              {message.content && (
+                <p className="whitespace-pre-wrap break-words text-[14.5px] leading-relaxed">
+                  {message.content}
+                </p>
+              )}
+            </>
+          )}
+
+          {/* Timestamp & Receipts Footer */}
+          <div
+            className={`mt-1 flex items-center justify-end gap-1.5 text-[11px] tabular-nums ${
+              isOwn ? 'text-[#E9E2D0]/80' : 'text-[var(--cf-muted)]'
+            }`}
+          >
+            {message.edited_at && !isDeleted && <span>Edited</span>}
+            <span>{formatMessageTime(message.created_at)}</span>
+            {receiptState === 'sending' && <span className="opacity-70">Sending</span>}
+            {receiptState === 'failed' && (
+              <span className="text-[#D9766C] font-medium">Failed</span>
+            )}
+            {receiptState === 'sent' && (
+              <Check aria-label="Sent" className="h-3.5 w-3.5 opacity-80" />
+            )}
+            {receiptState === 'delivered' && (
+              <CheckCheck aria-label="Delivered" className="h-3.5 w-3.5 opacity-80" />
+            )}
+            {receiptState === 'read' && (
+              <CheckCheck
+                aria-label="Read"
+                className="h-3.5 w-3.5 text-[#A7C496]"
+              />
+            )}
+          </div>
+        </div>
+
+        {/* Hover / Touch Actions Bar */}
+        {!isDeleted && !editing && !message.optimistic_status && (
+          <div className="relative flex shrink-0 items-center gap-0.5 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+            <button
+              type="button"
+              onClick={() => setShowReactionPicker((prev) => !prev)}
+              aria-label="Add reaction"
+              title="React"
+              className="rounded-md p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+            >
+              <SmilePlus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onReply(message)}
+              aria-label="Reply to message"
+              title="Reply"
+              className="rounded-md p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+            >
+              <Reply className="h-3.5 w-3.5" />
+            </button>
+            {isOwn && message.message_type === 'text' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditDraft(message.content);
+                  setEditing(true);
+                }}
+                aria-label="Edit message"
+                title="Edit"
+                className="rounded-md p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {isOwn && (
+              <button
+                type="button"
+                onClick={() => onRequestDelete(message)}
+                aria-label="Delete message"
+                title="Delete"
+                className="rounded-md p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-danger-bg)] hover:text-[var(--cf-danger)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            {showReactionPicker && (
+              <div
+                role="menu"
+                className={`absolute bottom-8 z-20 flex items-center gap-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-1 shadow-sm ${
+                  isOwn ? 'right-0' : 'left-0'
+                }`}
+              >
+                {QUICK_REACTIONS.map((emoji) => {
+                  const already = Boolean(
+                    message.reactions?.some(
+                      (r) => r.user_id === currentUserId && r.emoji === emoji
+                    )
+                  );
+                  return (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => {
+                        setShowReactionPicker(false);
+                        onToggleReaction(message.id, emoji, already);
+                      }}
+                      className={`rounded px-1.5 py-1 text-sm hover:bg-[var(--cf-surface)] ${
+                        already ? 'bg-[var(--cf-surface)]' : ''
+                      }`}
+                    >
+                      {emoji}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Reactions Row */}
+      {!isDeleted && groupedReactions.length > 0 && (
+        <div className="mt-1 flex flex-wrap gap-1 px-1">
+          {groupedReactions.map(([emoji, info]) => (
+            <button
+              key={emoji}
+              type="button"
+              onClick={() => onToggleReaction(message.id, emoji, info.reactedByMe)}
+              className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs tabular-nums transition-colors ${
+                info.reactedByMe
+                  ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)]/15 text-[var(--cf-ink)]'
+                  : 'border-[var(--cf-border)] bg-[var(--cf-surface)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]'
+              }`}
+            >
+              <span>{emoji}</span>
+              <span>{info.count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};

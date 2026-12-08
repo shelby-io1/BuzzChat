@@ -1,0 +1,112 @@
+export type ConversationType = 'direct' | 'group';
+export type MemberRole = 'admin' | 'member';
+export type MessageType = 'text' | 'image' | 'document';
+export type ThemePreference = 'light' | 'dark' | 'system';
+
+export interface Profile {
+  id: string;
+  username: string;
+  full_name: string;
+  email: string | null;
+  avatar_url: string | null;
+  bio: string;
+  last_seen_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UserSettings {
+  user_id: string;
+  theme: ThemePreference;
+  desktop_notifications: boolean;
+  sound_enabled: boolean;
+  show_online_status: boolean;
+  show_read_receipts: boolean;
+  enter_to_send: boolean;
+  updated_at: string;
+}
+
+export interface Contact {
+  id: string;
+  owner_id: string;
+  contact_user_id: string;
+  nickname: string | null;
+  created_at: string;
+  profile?: Profile;
+}
+
+export interface ConversationMember {
+  conversation_id: string;
+  user_id: string;
+  role: MemberRole;
+  is_pinned: boolean;
+  is_archived: boolean;
+  is_muted: boolean;
+  joined_at: string;
+  last_read_at: string;
+  profile?: Profile;
+}
+
+export interface Attachment {
+  id: string;
+  message_id: string;
+  conversation_id: string;
+  uploader_id: string;
+  storage_path: string;
+  file_name: string;
+  file_size: number;
+  mime_type: string;
+  kind: 'image' | 'document';
+  created_at: string;
+  signed_url?: string;
+}
+
+export interface MessageReceipt {
+  message_id: string;
+  user_id: string;
+  delivered_at: string;
+  read_at: string | null;
+}
+
+export interface MessageReaction {
+  id: string;
+  message_id: string;
+  user_id: string;
+  emoji: string;
+  created_at: string;
+}
+
+export interface Message {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  reply_to_id: string | null;
+  content: string;
+  message_type: MessageType;
+  edited_at: string | null;
+  deleted_at: string | null;
+  created_at: string;
+  sender?: Profile;
+  reply_to?: Message | null;
+  attachments?: Attachment[];
+  receipts?: MessageReceipt[];
+  reactions?: MessageReaction[];
+  optimistic_status?: 'sending' | 'failed';
+}
+
+export interface Conversation {
+  id: string;
+  type: ConversationType;
+  title: string | null;
+  description: string;
+  avatar_url: string | null;
+  created_by: string;
+  last_message_at: string;
+  last_message_preview: string | null;
+  created_at: string;
+  updated_at: string;
+  members: ConversationMember[];
+  unread_count: number;
+}
+
+export type RailTab = 'chats' | 'contacts' | 'archived' | 'profile' | 'settings';

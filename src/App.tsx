@@ -1,0 +1,85 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { isSupabaseConfigured } from './lib/supabase';
+import { ThemeProvider } from './contexts/ThemeContext';
+import { ToastProvider } from './contexts/ToastContext';
+import { AuthProvider } from './contexts/AuthContext';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { SupabaseSetupView } from './components/auth/SupabaseSetupView';
+import { ProtectedRoute } from './components/auth/ProtectedRoute';
+import { LoginPage } from './pages/LoginPage';
+import { RegisterPage } from './pages/RegisterPage';
+import { WorkspacePage } from './pages/WorkspacePage';
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <ThemeProvider>
+        <ToastProvider>
+          {!isSupabaseConfigured ? (
+            <SupabaseSetupView />
+          ) : (
+            <AuthProvider>
+              <BrowserRouter>
+                <Routes>
+                  <Route path="/login" element={<LoginPage />} />
+                  <Route path="/register" element={<RegisterPage />} />
+
+                  <Route
+                    path="/app"
+                    element={
+                      <ProtectedRoute>
+                        <WorkspacePage initialTab="chats" />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/app/chat/:conversationId"
+                    element={
+                      <ProtectedRoute>
+                        <WorkspacePage initialTab="chats" />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/app/archived"
+                    element={
+                      <ProtectedRoute>
+                        <WorkspacePage initialTab="archived" />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/app/contacts"
+                    element={
+                      <ProtectedRoute>
+                        <WorkspacePage initialTab="contacts" />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/app/profile"
+                    element={
+                      <ProtectedRoute>
+                        <WorkspacePage initialTab="profile" />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/app/settings"
+                    element={
+                      <ProtectedRoute>
+                        <WorkspacePage initialTab="settings" />
+                      </ProtectedRoute>
+                    }
+                  />
+
+                  <Route path="*" element={<Navigate to="/app" replace />} />
+                </Routes>
+              </BrowserRouter>
+            </AuthProvider>
+          )}
+        </ToastProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
+  );
+}

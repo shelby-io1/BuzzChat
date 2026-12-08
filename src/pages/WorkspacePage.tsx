@@ -1,0 +1,1090 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { WifiOff } from 'lucide-react';
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import { supabase } from '../lib/supabase';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { contactService } from '../services/contactService';
+import { conversationService } from '../services/conversationService';
+import { messageService } from '../services/messageService';
+import { NavigationRail } from '../components/workspace/NavigationRail';
+import { ConversationListPane } from '../components/workspace/ConversationListPane';
+import { ContactsPane } from '../components/workspace/ContactsPane';
+import { ProfilePane } from '../components/workspace/ProfilePane';
+import { SettingsPane } from '../components/workspace/SettingsPane';
+import { ConversationPanel } from '../components/chat/ConversationPanel';
+import { InfoDrawer } from '../components/chat/InfoDrawer';
+import { MediaLightbox } from '../components/modals/MediaLightbox';
+import { NewChatModal } from '../components/modals/NewChatModal';
+import { NewGroupModal } from '../components/modals/NewGroupModal';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { BuzzChatMark } from '../components/ui/BuzzChatLogo';
+import { getConversationDisplay } from '../utils/conversationHelpers';
+import type {
+  Attachment,
+  Contact,
+  Conversation,
+  Message,
+  MessageReaction,
+  MessageReceipt,
+  Profile,
+  RailTab,
+} from '../types/chat';
+
+interface WorkspacePageProps {
+  initialTab?: RailTab;
+}
+
+export const WorkspacePage: React.FC<WorkspacePageProps> = ({
+  initialTab = 'chats',
+}) => {
+  const { user, profile, settings, signOut } = useAuth();
+  const { showToast } = useToast();
+  const navigate = useNavigate();
+  const { conversationId: routeConversationId } = useParams<{
+    conversationId?: string;
+  }>();
+
+  const currentUserId = user?.id ?? '';
+
+  const [activeTab, setActiveTab] = useState<RailTab>(initialTab);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [loadingConversations, setLoadingConversations] = useState(true);
+
+  const [contacts, setContacts] = useState<Contact[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [drawerAttachments, setDrawerAttachments] = useState<Attachment[]>([]);
+
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
+  const [typingByConversation, setTypingByConversation] = useState<
+    Map<string, Map<string, string>>
+  >(new Map());
+  const [isOffline, setIsOffline] = useState(!navigator.onLine);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [messageSearchResults, setMessageSearchResults] = useState<Message[]>([]);
+  const [searchingMessages, setSearchingMessages] = useState(false);
+  const [jumpTargetMessageId, setJumpTargetMessageId] = useState<string | null>(null);
+
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [inspectedProfile, setInspectedProfile] = useState<Profile | null>(null);
+  const [lightboxState, setLightboxState] = useState<{
+    attachment: Attachment;
+    senderName?: string;
+  } | null>(null);
+
+  const [newChatOpen, setNewChatOpen] = useState(false);
+  const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [conversationToDelete, setConversationToDelete] =
+    useState<Conversation | null>(null);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [deletingConv, setDeletingConv] = useState(false);
+
+  const activeConversationId = routeConversationId ?? null;
+  const activeConversation = useMemo(
+    () => conversations.find((c) => c.id === activeConversationId) ?? null,
+    [conversations, activeConversationId]
+  );
+
+  const contactsMap = useMemo(() => {
+    const map = new Map<string, Contact>();
+    contacts.forEach((c) => map.set(c.contact_user_id, c));
+    return map;
+  }, [contacts]);
+
+  const totalUnread = useMemo(
+    () =>
+      conversations.reduce((acc, c) => {
+        const archived = c.members.find((m) => m.user_id === currentUserId)?.is_archived;
+        return archived ? acc : acc + c.unread_count;
+      }, 0),
+    [conversations, currentUserId]
+  );
+
+  const activeConvChannelRef = useRef<RealtimeChannel | null>(null);
+  const lastTypingEmitRef = useRef<number>(0);
+  const typingTimeoutsRef = useRef<Map<string, number>>(new Map());
+  const conversationsRef = useRef<Conversation[]>(conversations);
+  conversationsRef.current = conversations;
+
+  const playNotificationChime = useCallback(() => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(660, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.08);
+      gain.gain.setValueAtTime(0.05, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.17);
+      setTimeout(() => void ctx.close(), 250);
+    } catch {
+      // Audio playback blocked before user gesture
+    }
+  }, []);
+
+  // Sync tab when route changes
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
+
+  // Network status listener
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const loadConversations = useCallback(async () => {
+    if (!currentUserId) return;
+    try {
+      const list = await conversationService.listConversations(currentUserId);
+      setConversations(list);
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to load conversations.',
+        'error'
+      );
+    } finally {
+      setLoadingConversations(false);
+    }
+  }, [currentUserId, showToast]);
+
+  const loadContacts = useCallback(async () => {
+    if (!currentUserId) return;
+    try {
+      const list = await contactService.listContacts(currentUserId);
+      setContacts(list);
+    } catch (err: unknown) {
+      console.error('Failed to load contacts:', err);
+      showToast(
+        err instanceof Error ? err.message : 'Failed to load contacts.',
+        'error'
+      );
+    }
+  }, [currentUserId, showToast]);
+
+  useEffect(() => {
+    void loadConversations();
+    void loadContacts();
+  }, [loadConversations, loadContacts]);
+
+  useEffect(() => {
+    const timers = typingTimeoutsRef.current;
+    return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+    };
+  }, []);
+
+  // Global Presence Channel (deduplicated)
+  useEffect(() => {
+    const client = supabase;
+    if (!client || !currentUserId) return;
+
+    const channel = client.channel('chatflow_presence', {
+      config: { presence: { key: currentUserId } },
+    });
+
+    const syncOnlineUsers = () => {
+      const state = channel.presenceState();
+      setOnlineUserIds(new Set(Object.keys(state)));
+    };
+
+    channel
+      .on('presence', { event: 'sync' }, syncOnlineUsers)
+      .on('presence', { event: 'join' }, syncOnlineUsers)
+      .on('presence', { event: 'leave' }, syncOnlineUsers)
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED' && (settings?.show_online_status ?? true)) {
+          await channel.track({
+            user_id: currentUserId,
+            online_at: new Date().toISOString(),
+          });
+        }
+      });
+
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [currentUserId, settings?.show_online_status]);
+
+  // Global Conversation & Notification Sync Channel
+  useEffect(() => {
+    const client = supabase;
+    if (!client || !currentUserId) return;
+
+    const channel = client
+      .channel(`chatflow_user_sync_${currentUserId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'conversation_members' },
+        () => {
+          void loadConversations();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'conversations' },
+        () => {
+          void loadConversations();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'messages' },
+        (payload) => {
+          const newMsg = payload.new as Message;
+          void loadConversations();
+
+          if (
+            newMsg.sender_id !== currentUserId &&
+            newMsg.conversation_id !== activeConversationId
+          ) {
+            const conv = conversationsRef.current.find(
+              (c) => c.id === newMsg.conversation_id
+            );
+            const isMuted =
+              conv?.members.find((m) => m.user_id === currentUserId)?.is_muted ?? false;
+
+            if (!isMuted) {
+              if (settings?.sound_enabled ?? true) {
+                playNotificationChime();
+              }
+              if (
+                (settings?.desktop_notifications ?? true) &&
+                'Notification' in window &&
+                Notification.permission === 'granted' &&
+                document.hidden
+              ) {
+                new Notification('New BuzzChat message', {
+                  body: newMsg.content || 'Sent an attachment',
+                });
+              }
+            }
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [
+    currentUserId,
+    activeConversationId,
+    loadConversations,
+    settings?.desktop_notifications,
+    settings?.sound_enabled,
+    playNotificationChime,
+  ]);
+
+  // Load Active Conversation Messages & Attachments + Mark Read
+  const loadActiveThread = useCallback(async () => {
+    if (!activeConversationId || !currentUserId) {
+      setMessages([]);
+      setDrawerAttachments([]);
+      return;
+    }
+
+    setLoadingMessages(true);
+    try {
+      const [msgs, atts] = await Promise.all([
+        messageService.listMessages(activeConversationId),
+        messageService.listConversationAttachments(activeConversationId),
+      ]);
+      setMessages(msgs);
+      setDrawerAttachments(atts);
+
+      const unreadIncomingIds = msgs
+        .filter(
+          (m) =>
+            m.sender_id !== currentUserId &&
+            !(m.receipts ?? []).some(
+              (r) => r.user_id === currentUserId && Boolean(r.read_at)
+            )
+        )
+        .map((m) => m.id);
+
+      await messageService.markMessagesRead(
+        activeConversationId,
+        currentUserId,
+        unreadIncomingIds,
+        settings?.show_read_receipts ?? true
+      );
+
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === activeConversationId ? { ...c, unread_count: 0 } : c
+        )
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to load conversation.',
+        'error'
+      );
+    } finally {
+      setLoadingMessages(false);
+    }
+  }, [activeConversationId, currentUserId, settings?.show_read_receipts, showToast]);
+
+  useEffect(() => {
+    void loadActiveThread();
+  }, [loadActiveThread]);
+
+  // Active Conversation Realtime Channel (messages, receipts, reactions, typing)
+  useEffect(() => {
+    const client = supabase;
+    if (!client || !activeConversationId || !currentUserId) return;
+
+    const channel = client.channel(`chatflow_conv_${activeConversationId}`, {
+      config: { broadcast: { self: false } },
+    });
+    activeConvChannelRef.current = channel;
+
+    channel
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+          filter: `conversation_id=eq.${activeConversationId}`,
+        },
+        async (payload) => {
+          const inserted = payload.new as Message;
+          const hydrated = await messageService.fetchMessageById(inserted.id);
+          if (!hydrated) return;
+
+          setMessages((prev) => {
+            const exists = prev.some((m) => m.id === hydrated.id);
+            const withReply: Message = {
+              ...hydrated,
+              reply_to: hydrated.reply_to_id
+                ? prev.find((m) => m.id === hydrated.reply_to_id) ?? null
+                : null,
+            };
+            if (exists) {
+              return prev.map((m) => (m.id === hydrated.id ? withReply : m));
+            }
+            return [...prev, withReply];
+          });
+
+          if (hydrated.attachments && hydrated.attachments.length > 0) {
+            setDrawerAttachments((prev) => {
+              const existingIds = new Set(prev.map((a) => a.id));
+              const fresh = (hydrated.attachments ?? []).filter(
+                (a) => !existingIds.has(a.id)
+              );
+              return [...fresh, ...prev];
+            });
+          }
+
+          if (hydrated.sender_id !== currentUserId) {
+            await messageService.markMessagesRead(
+              activeConversationId,
+              currentUserId,
+              [hydrated.id],
+              settings?.show_read_receipts ?? true
+            );
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'messages',
+          filter: `conversation_id=eq.${activeConversationId}`,
+        },
+        (payload) => {
+          const updated = payload.new as Message;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === updated.id
+                ? {
+                    ...m,
+                    content: updated.content,
+                    edited_at: updated.edited_at,
+                    deleted_at: updated.deleted_at,
+                  }
+                : m
+            )
+          );
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'message_receipts' },
+        (payload) => {
+          const receipt = (payload.new || payload.old) as MessageReceipt;
+          if (!receipt?.message_id) return;
+          setMessages((prev) =>
+            prev.map((m) => {
+              if (m.id !== receipt.message_id) return m;
+              const existing = m.receipts ?? [];
+              const filtered = existing.filter((r) => r.user_id !== receipt.user_id);
+              return { ...m, receipts: [...filtered, receipt] };
+            })
+          );
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'message_reactions' },
+        (payload) => {
+          if (payload.eventType === 'INSERT') {
+            const reaction = payload.new as MessageReaction;
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== reaction.message_id) return m;
+                const existing = m.reactions ?? [];
+                if (existing.some((r) => r.id === reaction.id)) return m;
+                return { ...m, reactions: [...existing, reaction] };
+              })
+            );
+          } else if (payload.eventType === 'DELETE') {
+            const removed = payload.old as Partial<MessageReaction>;
+            setMessages((prev) =>
+              prev.map((m) => ({
+                ...m,
+                reactions: (m.reactions ?? []).filter((r) => r.id !== removed.id),
+              }))
+            );
+          }
+        }
+      )
+      .on('broadcast', { event: 'typing' }, ({ payload }) => {
+        const { userId, fullName, isTyping } = payload as {
+          userId: string;
+          fullName: string;
+          isTyping: boolean;
+        };
+        if (!userId || userId === currentUserId) return;
+
+        const key = `${activeConversationId}:${userId}`;
+        const existingTimer = typingTimeoutsRef.current.get(key);
+        if (existingTimer) window.clearTimeout(existingTimer);
+
+        setTypingByConversation((prev) => {
+          const next = new Map(prev);
+          const convMap = new Map(next.get(activeConversationId) ?? []);
+          if (isTyping) {
+            convMap.set(userId, fullName);
+          } else {
+            convMap.delete(userId);
+          }
+          next.set(activeConversationId, convMap);
+          return next;
+        });
+
+        if (isTyping) {
+          const timer = window.setTimeout(() => {
+            setTypingByConversation((prev) => {
+              const next = new Map(prev);
+              const convMap = new Map(next.get(activeConversationId) ?? []);
+              convMap.delete(userId);
+              next.set(activeConversationId, convMap);
+              return next;
+            });
+          }, 3000);
+          typingTimeoutsRef.current.set(key, timer);
+        }
+      })
+      .subscribe();
+
+    return () => {
+      activeConvChannelRef.current = null;
+      void client.removeChannel(channel);
+    };
+  }, [activeConversationId, currentUserId, settings?.show_read_receipts]);
+
+  // Global message search effect
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) {
+      setMessageSearchResults([]);
+      setSearchingMessages(false);
+      return;
+    }
+
+    let active = true;
+    setSearchingMessages(true);
+    const timer = setTimeout(async () => {
+      try {
+        const results = await messageService.searchMessagesAcrossWorkspace(q);
+        if (active) setMessageSearchResults(results);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        if (active) setSearchingMessages(false);
+      }
+    }, 300);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  const handleSelectTab = (tab: RailTab) => {
+    setActiveTab(tab);
+    if (tab === 'contacts') navigate('/app/contacts');
+    else if (tab === 'profile') navigate('/app/profile');
+    else if (tab === 'settings') navigate('/app/settings');
+    else if (tab === 'archived') navigate('/app/archived');
+    else navigate('/app');
+  };
+
+  const handleSelectConversation = (conversationId: string, jumpId?: string) => {
+    setInspectedProfile(null);
+    if (jumpId) setJumpTargetMessageId(jumpId);
+    navigate(`/app/chat/${conversationId}`);
+  };
+
+  const handleStartDirectChat = async (targetUserId: string) => {
+    try {
+      const convId = await conversationService.createOrGetDirectConversation(targetUserId);
+      await loadConversations();
+      setActiveTab('chats');
+      setInspectedProfile(null);
+      navigate(`/app/chat/${convId}`);
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to start conversation.',
+        'error'
+      );
+    }
+  };
+
+  const handleCreateGroup = async (params: {
+    title: string;
+    description: string;
+    memberIds: string[];
+  }) => {
+    try {
+      const convId = await conversationService.createGroupConversation(params);
+      await loadConversations();
+      setActiveTab('chats');
+      navigate(`/app/chat/${convId}`);
+      showToast(`Group "${params.title}" created.`, 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to create group.',
+        'error'
+      );
+    }
+  };
+
+  const handleTyping = useCallback(() => {
+    const channel = activeConvChannelRef.current;
+    if (!channel || !profile) return;
+    const now = Date.now();
+    if (now - lastTypingEmitRef.current < 1500) return;
+    lastTypingEmitRef.current = now;
+
+    void channel.send({
+      type: 'broadcast',
+      event: 'typing',
+      payload: {
+        userId: currentUserId,
+        fullName: profile.full_name,
+        isTyping: true,
+      },
+    });
+  }, [currentUserId, profile]);
+
+  const handleSendMessage = async (params: {
+    content: string;
+    file: File | null;
+    replyToId: string | null;
+  }) => {
+    if (!activeConversationId || !currentUserId || !profile) return;
+    const messageId = crypto.randomUUID();
+    const messageType = params.file
+      ? params.file.type.startsWith('image/')
+        ? 'image'
+        : 'document'
+      : 'text';
+
+    const replyTarget = params.replyToId
+      ? messages.find((m) => m.id === params.replyToId) ?? null
+      : null;
+
+    const optimistic: Message = {
+      id: messageId,
+      conversation_id: activeConversationId,
+      sender_id: currentUserId,
+      reply_to_id: params.replyToId,
+      reply_to: replyTarget,
+      content: params.content,
+      message_type: messageType,
+      edited_at: null,
+      deleted_at: null,
+      created_at: new Date().toISOString(),
+      sender: profile,
+      attachments: [],
+      receipts: [],
+      reactions: [],
+      optimistic_status: 'sending',
+    };
+
+    setMessages((prev) => [...prev, optimistic]);
+
+    try {
+      const saved = await messageService.sendMessage({
+        id: messageId,
+        conversationId: activeConversationId,
+        senderId: currentUserId,
+        content: params.content,
+        messageType,
+        replyToId: params.replyToId,
+        file: params.file,
+      });
+
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...saved, reply_to: replyTarget, optimistic_status: undefined }
+            : m
+        )
+      );
+      if (saved.attachments && saved.attachments.length > 0) {
+        setDrawerAttachments((prev) => [...(saved.attachments ?? []), ...prev]);
+      }
+      void loadConversations();
+    } catch (err: unknown) {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId ? { ...m, optimistic_status: 'failed' } : m
+        )
+      );
+      showToast(
+        err instanceof Error ? err.message : 'Message failed to send.',
+        'error'
+      );
+    }
+  };
+
+  const handleEditMessage = async (messageId: string, content: string) => {
+    try {
+      const updated = await messageService.editMessage(messageId, content);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...m, content: updated.content, edited_at: updated.edited_at }
+            : m
+        )
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not edit message.',
+        'error'
+      );
+    }
+  };
+
+  const handleDeleteMessage = async (messageId: string) => {
+    try {
+      const updated = await messageService.deleteMessage(messageId);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...m, content: '', deleted_at: updated.deleted_at }
+            : m
+        )
+      );
+      showToast('Message deleted.', 'info');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not delete message.',
+        'error'
+      );
+    }
+  };
+
+  const handleToggleReaction = async (
+    messageId: string,
+    emoji: string,
+    alreadyReacted: boolean
+  ) => {
+    try {
+      await messageService.toggleReaction(
+        messageId,
+        currentUserId,
+        emoji,
+        alreadyReacted
+      );
+      if (alreadyReacted) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId
+              ? {
+                  ...m,
+                  reactions: (m.reactions ?? []).filter(
+                    (r) => !(r.user_id === currentUserId && r.emoji === emoji)
+                  ),
+                }
+              : m
+          )
+        );
+      } else {
+        const tempReaction: MessageReaction = {
+          id: crypto.randomUUID(),
+          message_id: messageId,
+          user_id: currentUserId,
+          emoji,
+          created_at: new Date().toISOString(),
+        };
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId
+              ? { ...m, reactions: [...(m.reactions ?? []), tempReaction] }
+              : m
+          )
+        );
+      }
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to update reaction.',
+        'error'
+      );
+    }
+  };
+
+  const handleTogglePin = async (conversationId: string, current: boolean) => {
+    try {
+      await conversationService.updateMemberPreferences(conversationId, currentUserId, {
+        is_pinned: !current,
+      });
+      await loadConversations();
+      showToast(!current ? 'Conversation pinned.' : 'Conversation unpinned.', 'info');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Update failed.', 'error');
+    }
+  };
+
+  const handleToggleArchive = async (conversationId: string, current: boolean) => {
+    try {
+      await conversationService.updateMemberPreferences(conversationId, currentUserId, {
+        is_archived: !current,
+      });
+      await loadConversations();
+      showToast(!current ? 'Conversation archived.' : 'Moved back to Inbox.', 'info');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Update failed.', 'error');
+    }
+  };
+
+  const handleToggleMute = async (conversationId: string, current: boolean) => {
+    try {
+      await conversationService.updateMemberPreferences(conversationId, currentUserId, {
+        is_muted: !current,
+      });
+      await loadConversations();
+      showToast(!current ? 'Notifications muted.' : 'Notifications enabled.', 'info');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Update failed.', 'error');
+    }
+  };
+
+  const handleConfirmDeleteConversation = async () => {
+    if (!conversationToDelete) return;
+    setDeletingConv(true);
+    try {
+      await conversationService.deleteConversation(conversationToDelete.id);
+      if (activeConversationId === conversationToDelete.id) {
+        navigate('/app', { replace: true });
+      }
+      setConversationToDelete(null);
+      await loadConversations();
+      showToast('Conversation deleted.', 'info');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not delete conversation.',
+        'error'
+      );
+    } finally {
+      setDeletingConv(false);
+    }
+  };
+
+  const typingListMap = useMemo(() => {
+    const out = new Map<string, string[]>();
+    typingByConversation.forEach((userMap, convId) => {
+      out.set(convId, Array.from(userMap.values()));
+    });
+    return out;
+  }, [typingByConversation]);
+
+  const activeTypingNames = activeConversationId
+    ? typingListMap.get(activeConversationId) ?? []
+    : [];
+
+  const activeDisplay = activeConversation
+    ? getConversationDisplay(activeConversation, currentUserId, contactsMap)
+    : null;
+
+  return (
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--cf-canvas)] text-[var(--cf-ink)]">
+      {/* Offline Banner */}
+      {isOffline && (
+        <div
+          role="status"
+          className="flex items-center justify-center gap-2 border-b border-[var(--cf-border)] bg-[var(--cf-danger-bg)] px-4 py-1.5 text-xs font-medium text-[var(--cf-danger)]"
+        >
+          <WifiOff className="h-3.5 w-3.5" />
+          <span>You appear offline. Reconnecting automatically when network returns.</span>
+        </div>
+      )}
+
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        {/* Far-Left Desktop Rail */}
+        <div className="hidden md:flex">
+          <NavigationRail
+            variant="rail"
+            activeTab={activeTab}
+            onSelectTab={handleSelectTab}
+            totalUnread={totalUnread}
+            profile={profile}
+            onSignOutRequest={() => setConfirmSignOut(true)}
+          />
+        </div>
+
+        {/* Left Sidebar Pane (hidden on mobile when a chat is active) */}
+        <aside
+          aria-label="Workspace sidebar"
+          className={`${
+            activeConversation ? 'hidden md:flex' : 'flex flex-1 md:flex-none'
+          } w-full md:w-80 lg:w-[340px] shrink-0 flex-col md:border-r border-[var(--cf-border)] min-h-0`}
+        >
+          <div className="min-h-0 flex-1 flex flex-col">
+            {(activeTab === 'chats' || activeTab === 'archived') && (
+              <ConversationListPane
+                mode={activeTab === 'archived' ? 'archived' : 'chats'}
+                conversations={conversations}
+                contactsMap={contactsMap}
+                currentUserId={currentUserId}
+                activeConversationId={activeConversationId}
+                onlineUserIds={onlineUserIds}
+                typingByConversation={typingListMap}
+                loading={loadingConversations}
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                messageSearchResults={messageSearchResults}
+                searchingMessages={searchingMessages}
+                onSelectConversation={handleSelectConversation}
+                onNewChat={() => setNewChatOpen(true)}
+                onNewGroup={() => setNewGroupOpen(true)}
+                onTogglePin={handleTogglePin}
+                onToggleArchive={handleToggleArchive}
+                onToggleMute={handleToggleMute}
+                onRequestDeleteConversation={setConversationToDelete}
+              />
+            )}
+
+            {activeTab === 'contacts' && (
+              <ContactsPane
+                currentUserId={currentUserId}
+                contacts={contacts}
+                onlineUserIds={onlineUserIds}
+                onContactsUpdated={loadContacts}
+                onStartDirectChat={handleStartDirectChat}
+                onInspectProfile={(p) => {
+                  setInspectedProfile(p);
+                  setInfoOpen(true);
+                  if (activeConversationId) navigate('/app');
+                }}
+              />
+            )}
+
+            {activeTab === 'profile' && <ProfilePane />}
+
+            {activeTab === 'settings' && (
+              <SettingsPane onSignOutRequest={() => setConfirmSignOut(true)} />
+            )}
+          </div>
+
+          {/* Mobile Bottom Nav (only when sidebar is visible) */}
+          <div className="md:hidden">
+            <NavigationRail
+              variant="bottom"
+              activeTab={activeTab}
+              onSelectTab={handleSelectTab}
+              totalUnread={totalUnread}
+              profile={profile}
+              onSignOutRequest={() => setConfirmSignOut(true)}
+            />
+          </div>
+        </aside>
+
+        {/* Center Conversation Panel */}
+        <main
+          className={`${
+            activeConversation ? 'flex' : 'hidden md:flex'
+          } min-h-0 min-w-0 flex-1 flex-col bg-[var(--cf-canvas)]`}
+        >
+          {activeConversation ? (
+            <ConversationPanel
+              conversation={activeConversation}
+              messages={messages}
+              loadingMessages={loadingMessages}
+              contactsMap={contactsMap}
+              currentUserId={currentUserId}
+              onlineUserIds={onlineUserIds}
+              typingNames={activeTypingNames}
+              enterToSend={settings?.enter_to_send ?? true}
+              showReadReceipts={settings?.show_read_receipts ?? true}
+              infoOpen={infoOpen}
+              jumpTargetMessageId={jumpTargetMessageId}
+              onClearJumpTarget={() => setJumpTargetMessageId(null)}
+              onBackMobile={() => navigate('/app')}
+              onToggleInfo={() => setInfoOpen((prev) => !prev)}
+              onToggleMute={() =>
+                void handleToggleMute(
+                  activeConversation.id,
+                  activeDisplay?.myMembership?.is_muted ?? false
+                )
+              }
+              onTyping={handleTyping}
+              onSendMessage={handleSendMessage}
+              onEditMessage={handleEditMessage}
+              onDeleteMessage={handleDeleteMessage}
+              onToggleReaction={handleToggleReaction}
+              onOpenAttachment={(attachment, msg) =>
+                setLightboxState({
+                  attachment,
+                  senderName: msg.sender?.full_name,
+                })
+              }
+            />
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
+              <BuzzChatMark size={52} className="mb-4" />
+              <h2 className="font-serif-editorial text-xl font-semibold text-[var(--cf-ink)] text-balance">
+                Welcome to BuzzChat
+              </h2>
+              <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-[var(--cf-muted)]">
+                Feel the buzz, join the chat. Select a conversation from the sidebar, start a new direct thread, or organize a group space.
+              </p>
+              <button
+                type="button"
+                onClick={() => setNewChatOpen(true)}
+                className="mt-5 whitespace-nowrap shrink-0 rounded-lg bg-[var(--cf-accent)] px-4 py-2 text-sm font-medium text-[#F5F0E5] hover:bg-[var(--cf-accent-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cf-accent)]"
+              >
+                Start a Conversation
+              </button>
+            </div>
+          )}
+        </main>
+
+        {/* Collapsible Right Information Panel */}
+        {infoOpen && (activeConversation || inspectedProfile) && (
+          <div
+            onClick={() => {
+              setInfoOpen(false);
+              setInspectedProfile(null);
+            }}
+            className="fixed inset-0 z-40 flex justify-end bg-black/35 lg:static lg:z-auto lg:bg-transparent"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="h-full w-full sm:max-w-sm lg:w-80"
+            >
+              <InfoDrawer
+                open={infoOpen}
+                conversation={activeConversation}
+                inspectedProfile={inspectedProfile}
+                attachments={drawerAttachments}
+                contactsMap={contactsMap}
+                currentUserId={currentUserId}
+                onlineUserIds={onlineUserIds}
+                onClose={() => {
+                  setInfoOpen(false);
+                  setInspectedProfile(null);
+                }}
+                onRefreshConversations={loadConversations}
+                onOpenAttachment={(attachment) =>
+                  setLightboxState({ attachment })
+                }
+                onStartDirectChat={handleStartDirectChat}
+                onLeftOrDeletedConversation={() => {
+                  setInfoOpen(false);
+                  navigate('/app', { replace: true });
+                  void loadConversations();
+                }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Modals */}
+      <MediaLightbox
+        attachment={lightboxState?.attachment ?? null}
+        senderName={lightboxState?.senderName}
+        onClose={() => setLightboxState(null)}
+      />
+
+      <NewChatModal
+        open={newChatOpen}
+        currentUserId={currentUserId}
+        onlineUserIds={onlineUserIds}
+        onClose={() => setNewChatOpen(false)}
+        onSelectUser={handleStartDirectChat}
+      />
+
+      <NewGroupModal
+        open={newGroupOpen}
+        currentUserId={currentUserId}
+        onClose={() => setNewGroupOpen(false)}
+        onCreateGroup={handleCreateGroup}
+      />
+
+      <ConfirmDialog
+        open={Boolean(conversationToDelete)}
+        title={
+          conversationToDelete?.type === 'group'
+            ? 'Delete group conversation'
+            : 'Delete conversation'
+        }
+        description="This permanently deletes the conversation and all shared messages for its participants."
+        confirmLabel="Delete Conversation"
+        destructive
+        loading={deletingConv}
+        onConfirm={handleConfirmDeleteConversation}
+        onCancel={() => setConversationToDelete(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmSignOut}
+        title="Sign out"
+        description="Sign out of BuzzChat on this browser?"
+        confirmLabel="Sign Out"
+        onConfirm={async () => {
+          setConfirmSignOut(false);
+          await signOut();
+          navigate('/login', { replace: true });
+        }}
+        onCancel={() => setConfirmSignOut(false)}
+      />
+    </div>
+  );
+};

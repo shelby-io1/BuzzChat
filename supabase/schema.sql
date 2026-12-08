@@ -1,0 +1,731 @@
+-- ChatFlow PostgreSQL Schema, Indexes, Triggers, Storage & Row Level Security
+-- Run this complete script in your Supabase Project SQL Editor.
+
+create extension if not exists pgcrypto;
+create extension if not exists pg_trgm;
+
+-- 1. PROFILES
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  username text unique not null,
+  full_name text not null,
+  email text,
+  avatar_url text,
+  bio text not null default '',
+  last_seen_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint username_length check (char_length(username) >= 2 and char_length(username) <= 32)
+);
+
+create index if not exists idx_profiles_username_trgm on public.profiles using gin (username gin_trgm_ops);
+create index if not exists idx_profiles_full_name_trgm on public.profiles using gin (full_name gin_trgm_ops);
+
+-- 2. USER SETTINGS
+create table if not exists public.user_settings (
+  user_id uuid primary key references public.profiles(id) on delete cascade,
+  theme text not null default 'light' check (theme in ('light', 'dark', 'system')),
+  desktop_notifications boolean not null default true,
+  sound_enabled boolean not null default true,
+  show_online_status boolean not null default true,
+  show_read_receipts boolean not null default true,
+  enter_to_send boolean not null default true,
+  updated_at timestamptz not null default now()
+);
+
+-- 3. CONTACTS
+create table if not exists public.contacts (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references public.profiles(id) on delete cascade,
+  contact_user_id uuid not null references public.profiles(id) on delete cascade,
+  nickname text,
+  created_at timestamptz not null default now(),
+  constraint unique_owner_contact unique (owner_id, contact_user_id),
+  constraint no_self_contact check (owner_id <> contact_user_id)
+);
+
+create index if not exists idx_contacts_owner on public.contacts (owner_id);
+
+-- 4. CONVERSATIONS
+create table if not exists public.conversations (
+  id uuid primary key default gen_random_uuid(),
+  type text not null check (type in ('direct', 'group')),
+  title text,
+  description text not null default '',
+  avatar_url text,
+  created_by uuid not null references public.profiles(id) on delete cascade,
+  last_message_at timestamptz not null default now(),
+  last_message_preview text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_conversations_last_msg on public.conversations (last_message_at desc);
+
+-- 5. CONVERSATION MEMBERS
+create table if not exists public.conversation_members (
+  conversation_id uuid not null references public.conversations(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  role text not null default 'member' check (role in ('admin', 'member')),
+  is_pinned boolean not null default false,
+  is_archived boolean not null default false,
+  is_muted boolean not null default false,
+  joined_at timestamptz not null default now(),
+  last_read_at timestamptz not null default now(),
+  primary key (conversation_id, user_id)
+);
+
+create index if not exists idx_conv_members_user on public.conversation_members (user_id);
+
+-- 6. MESSAGES
+create table if not exists public.messages (
+  id uuid primary key default gen_random_uuid(),
+  conversation_id uuid not null references public.conversations(id) on delete cascade,
+  sender_id uuid not null references public.profiles(id) on delete cascade,
+  reply_to_id uuid references public.messages(id) on delete set null,
+  content text not null default '',
+  message_type text not null default 'text' check (message_type in ('text', 'image', 'document')),
+  edited_at timestamptz,
+  deleted_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_messages_conv_created on public.messages (conversation_id, created_at desc);
+create index if not exists idx_messages_content_trgm on public.messages using gin (content gin_trgm_ops);
+
+-- 7. MESSAGE RECEIPTS
+create table if not exists public.message_receipts (
+  message_id uuid not null references public.messages(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  delivered_at timestamptz not null default now(),
+  read_at timestamptz,
+  primary key (message_id, user_id)
+);
+
+create index if not exists idx_receipts_message on public.message_receipts (message_id);
+
+-- 8. MESSAGE REACTIONS
+create table if not exists public.message_reactions (
+  id uuid primary key default gen_random_uuid(),
+  message_id uuid not null references public.messages(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  emoji text not null,
+  created_at timestamptz not null default now(),
+  constraint unique_reaction_per_user unique (message_id, user_id, emoji)
+);
+
+create index if not exists idx_reactions_message on public.message_reactions (message_id);
+
+-- 9. ATTACHMENTS
+create table if not exists public.attachments (
+  id uuid primary key default gen_random_uuid(),
+  message_id uuid not null references public.messages(id) on delete cascade,
+  conversation_id uuid not null references public.conversations(id) on delete cascade,
+  uploader_id uuid not null references public.profiles(id) on delete cascade,
+  storage_path text not null,
+  file_name text not null,
+  file_size bigint not null check (file_size >= 0),
+  mime_type text not null,
+  kind text not null check (kind in ('image', 'document')),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_attachments_conv on public.attachments (conversation_id, created_at desc);
+create index if not exists idx_attachments_msg on public.attachments (message_id);
+
+-- SECURITY DEFINER HELPERS (Prevent recursive RLS)
+create or replace function public.is_conversation_member(p_conversation_id uuid, p_user_id uuid)
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.conversation_members
+    where conversation_id = p_conversation_id
+      and user_id = p_user_id
+  );
+$$;
+
+create or replace function public.is_conversation_admin(p_conversation_id uuid, p_user_id uuid)
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.conversation_members
+    where conversation_id = p_conversation_id
+      and user_id = p_user_id
+      and role = 'admin'
+  );
+$$;
+
+-- ATOMIC CONVERSATION CREATION RPCS
+create or replace function public.create_direct_conversation(target_user_id uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_caller uuid := auth.uid();
+  v_existing_id uuid;
+  v_new_id uuid;
+begin
+  if v_caller is null then
+    raise exception 'Authentication required';
+  end if;
+  if target_user_id is null or target_user_id = v_caller then
+    raise exception 'Invalid target user';
+  end if;
+
+  select c.id into v_existing_id
+  from public.conversations c
+  join public.conversation_members m1 on m1.conversation_id = c.id and m1.user_id = v_caller
+  join public.conversation_members m2 on m2.conversation_id = c.id and m2.user_id = target_user_id
+  where c.type = 'direct'
+  limit 1;
+
+  if v_existing_id is not null then
+    return v_existing_id;
+  end if;
+
+  insert into public.conversations (type, created_by)
+  values ('direct', v_caller)
+  returning id into v_new_id;
+
+  insert into public.conversation_members (conversation_id, user_id, role)
+  values
+    (v_new_id, v_caller, 'member'),
+    (v_new_id, target_user_id, 'member');
+
+  return v_new_id;
+end;
+$$;
+
+create or replace function public.create_group_conversation(
+  p_title text,
+  p_description text default '',
+  p_member_ids uuid[] default '{}'
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_caller uuid := auth.uid();
+  v_conv_id uuid;
+  v_uid uuid;
+begin
+  if v_caller is null then
+    raise exception 'Authentication required';
+  end if;
+  if p_title is null or char_length(trim(p_title)) < 1 then
+    raise exception 'Group title is required';
+  end if;
+
+  insert into public.conversations (type, title, description, created_by)
+  values ('group', trim(p_title), coalesce(trim(p_description), ''), v_caller)
+  returning id into v_conv_id;
+
+  insert into public.conversation_members (conversation_id, user_id, role)
+  values (v_conv_id, v_caller, 'admin');
+
+  foreach v_uid in array coalesce(p_member_ids, '{}')
+  loop
+    if v_uid is not null and v_uid <> v_caller then
+      insert into public.conversation_members (conversation_id, user_id, role)
+      values (v_conv_id, v_uid, 'member')
+      on conflict (conversation_id, user_id) do nothing;
+    end if;
+  end loop;
+
+  return v_conv_id;
+end;
+$$;
+
+-- AUTH USER BOOTSTRAP TRIGGER
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_base_username text;
+  v_username text;
+  v_full_name text;
+begin
+  v_full_name := coalesce(nullif(trim(new.raw_user_meta_data ->> 'full_name'), ''), split_part(new.email, '@', 1));
+  v_base_username := lower(regexp_replace(coalesce(nullif(trim(new.raw_user_meta_data ->> 'username'), ''), split_part(new.email, '@', 1)), '[^a-zA-Z0-9_]', '', 'g'));
+  if char_length(v_base_username) < 2 then
+    v_base_username := 'user_' || substr(replace(new.id::text, '-', ''), 1, 6);
+  end if;
+  v_username := v_base_username;
+
+  if exists (select 1 from public.profiles where username = v_username) then
+    v_username := substr(v_base_username, 1, 24) || '_' || substr(replace(new.id::text, '-', ''), 1, 5);
+  end if;
+
+  insert into public.profiles (id, username, full_name, email)
+  values (new.id, v_username, v_full_name, new.email)
+  on conflict (id) do nothing;
+
+  insert into public.user_settings (user_id)
+  values (new.id)
+  on conflict (user_id) do nothing;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute procedure public.handle_new_user();
+
+-- CONVERSATION LAST MESSAGE TRIGGER
+create or replace function public.sync_conversation_last_message()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_preview text;
+begin
+  if new.deleted_at is not null then
+    v_preview := 'Message deleted';
+  elsif new.message_type = 'image' then
+    v_preview := coalesce(nullif(trim(new.content), ''), 'Shared an image');
+  elsif new.message_type = 'document' then
+    v_preview := coalesce(nullif(trim(new.content), ''), 'Shared a document');
+  else
+    v_preview := left(new.content, 120);
+  end if;
+
+  update public.conversations
+  set last_message_at = greatest(last_message_at, new.created_at),
+      last_message_preview = v_preview,
+      updated_at = now()
+  where id = new.conversation_id;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_message_sync_conversation on public.messages;
+create trigger on_message_sync_conversation
+  after insert or update of content, deleted_at on public.messages
+  for each row execute procedure public.sync_conversation_last_message();
+
+-- ENABLE ROW LEVEL SECURITY
+alter table public.profiles enable row level security;
+alter table public.user_settings enable row level security;
+alter table public.contacts enable row level security;
+alter table public.conversations enable row level security;
+alter table public.conversation_members enable row level security;
+alter table public.messages enable row level security;
+alter table public.message_receipts enable row level security;
+alter table public.message_reactions enable row level security;
+alter table public.attachments enable row level security;
+
+-- PROFILES POLICIES
+drop policy if exists "profiles_select_authenticated" on public.profiles;
+create policy "profiles_select_authenticated"
+  on public.profiles for select
+  to authenticated
+  using (true);
+
+drop policy if exists "profiles_insert_own" on public.profiles;
+create policy "profiles_insert_own"
+  on public.profiles for insert
+  to authenticated
+  with check (auth.uid() = id);
+
+drop policy if exists "profiles_update_own" on public.profiles;
+create policy "profiles_update_own"
+  on public.profiles for update
+  to authenticated
+  using (auth.uid() = id)
+  with check (auth.uid() = id);
+
+-- USER SETTINGS POLICIES
+drop policy if exists "settings_select_own" on public.user_settings;
+create policy "settings_select_own"
+  on public.user_settings for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "settings_insert_own" on public.user_settings;
+create policy "settings_insert_own"
+  on public.user_settings for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "settings_update_own" on public.user_settings;
+create policy "settings_update_own"
+  on public.user_settings for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+-- CONTACTS POLICIES
+drop policy if exists "contacts_select_own" on public.contacts;
+create policy "contacts_select_own"
+  on public.contacts for select
+  to authenticated
+  using (auth.uid() = owner_id);
+
+drop policy if exists "contacts_insert_own" on public.contacts;
+create policy "contacts_insert_own"
+  on public.contacts for insert
+  to authenticated
+  with check (auth.uid() = owner_id);
+
+drop policy if exists "contacts_update_own" on public.contacts;
+create policy "contacts_update_own"
+  on public.contacts for update
+  to authenticated
+  using (auth.uid() = owner_id)
+  with check (auth.uid() = owner_id);
+
+drop policy if exists "contacts_delete_own" on public.contacts;
+create policy "contacts_delete_own"
+  on public.contacts for delete
+  to authenticated
+  using (auth.uid() = owner_id);
+
+-- CONVERSATIONS POLICIES
+drop policy if exists "conversations_select_member" on public.conversations;
+create policy "conversations_select_member"
+  on public.conversations for select
+  to authenticated
+  using (public.is_conversation_member(id, auth.uid()));
+
+drop policy if exists "conversations_insert_creator" on public.conversations;
+create policy "conversations_insert_creator"
+  on public.conversations for insert
+  to authenticated
+  with check (auth.uid() = created_by);
+
+drop policy if exists "conversations_update_admin_or_dm" on public.conversations;
+create policy "conversations_update_admin_or_dm"
+  on public.conversations for update
+  to authenticated
+  using (
+    (type = 'group' and public.is_conversation_admin(id, auth.uid()))
+    or (type = 'direct' and public.is_conversation_member(id, auth.uid()))
+  );
+
+drop policy if exists "conversations_delete_permitted" on public.conversations;
+create policy "conversations_delete_permitted"
+  on public.conversations for delete
+  to authenticated
+  using (
+    (type = 'group' and public.is_conversation_admin(id, auth.uid()))
+    or (type = 'direct' and public.is_conversation_member(id, auth.uid()))
+  );
+
+-- CONVERSATION MEMBERS POLICIES
+drop policy if exists "members_select_member" on public.conversation_members;
+create policy "members_select_member"
+  on public.conversation_members for select
+  to authenticated
+  using (public.is_conversation_member(conversation_id, auth.uid()));
+
+drop policy if exists "members_insert_admin" on public.conversation_members;
+create policy "members_insert_admin"
+  on public.conversation_members for insert
+  to authenticated
+  with check (public.is_conversation_admin(conversation_id, auth.uid()));
+
+drop policy if exists "members_update_self_or_admin" on public.conversation_members;
+create policy "members_update_self_or_admin"
+  on public.conversation_members for update
+  to authenticated
+  using (
+    user_id = auth.uid()
+    or public.is_conversation_admin(conversation_id, auth.uid())
+  )
+  with check (
+    user_id = auth.uid()
+    or public.is_conversation_admin(conversation_id, auth.uid())
+  );
+
+create or replace function public.prevent_non_admin_role_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.role is distinct from old.role
+     and not public.is_conversation_admin(old.conversation_id, auth.uid()) then
+    raise exception 'Only group admins can change participant roles';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_member_role_guard on public.conversation_members;
+create trigger on_member_role_guard
+  before update on public.conversation_members
+  for each row execute procedure public.prevent_non_admin_role_change();
+
+drop policy if exists "members_delete_self_or_admin" on public.conversation_members;
+create policy "members_delete_self_or_admin"
+  on public.conversation_members for delete
+  to authenticated
+  using (
+    user_id = auth.uid()
+    or public.is_conversation_admin(conversation_id, auth.uid())
+  );
+
+-- MESSAGES POLICIES
+drop policy if exists "messages_select_member" on public.messages;
+create policy "messages_select_member"
+  on public.messages for select
+  to authenticated
+  using (public.is_conversation_member(conversation_id, auth.uid()));
+
+drop policy if exists "messages_insert_member" on public.messages;
+create policy "messages_insert_member"
+  on public.messages for insert
+  to authenticated
+  with check (
+    sender_id = auth.uid()
+    and public.is_conversation_member(conversation_id, auth.uid())
+  );
+
+drop policy if exists "messages_update_sender" on public.messages;
+create policy "messages_update_sender"
+  on public.messages for update
+  to authenticated
+  using (
+    sender_id = auth.uid()
+    and public.is_conversation_member(conversation_id, auth.uid())
+  )
+  with check (sender_id = auth.uid());
+
+-- MESSAGE RECEIPTS POLICIES
+drop policy if exists "receipts_select_member" on public.message_receipts;
+create policy "receipts_select_member"
+  on public.message_receipts for select
+  to authenticated
+  using (
+    exists (
+      select 1 from public.messages m
+      where m.id = message_id
+        and public.is_conversation_member(m.conversation_id, auth.uid())
+    )
+  );
+
+drop policy if exists "receipts_upsert_own" on public.message_receipts;
+create policy "receipts_upsert_own"
+  on public.message_receipts for insert
+  to authenticated
+  with check (
+    user_id = auth.uid()
+    and exists (
+      select 1 from public.messages m
+      where m.id = message_id
+        and public.is_conversation_member(m.conversation_id, auth.uid())
+    )
+  );
+
+drop policy if exists "receipts_update_own" on public.message_receipts;
+create policy "receipts_update_own"
+  on public.message_receipts for update
+  to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid());
+
+-- MESSAGE REACTIONS POLICIES
+drop policy if exists "reactions_select_member" on public.message_reactions;
+create policy "reactions_select_member"
+  on public.message_reactions for select
+  to authenticated
+  using (
+    exists (
+      select 1 from public.messages m
+      where m.id = message_id
+        and public.is_conversation_member(m.conversation_id, auth.uid())
+    )
+  );
+
+drop policy if exists "reactions_insert_member" on public.message_reactions;
+create policy "reactions_insert_member"
+  on public.message_reactions for insert
+  to authenticated
+  with check (
+    user_id = auth.uid()
+    and exists (
+      select 1 from public.messages m
+      where m.id = message_id
+        and public.is_conversation_member(m.conversation_id, auth.uid())
+    )
+  );
+
+drop policy if exists "reactions_delete_own" on public.message_reactions;
+create policy "reactions_delete_own"
+  on public.message_reactions for delete
+  to authenticated
+  using (user_id = auth.uid());
+
+-- ATTACHMENTS POLICIES
+drop policy if exists "attachments_select_member" on public.attachments;
+create policy "attachments_select_member"
+  on public.attachments for select
+  to authenticated
+  using (public.is_conversation_member(conversation_id, auth.uid()));
+
+drop policy if exists "attachments_insert_member" on public.attachments;
+create policy "attachments_insert_member"
+  on public.attachments for insert
+  to authenticated
+  with check (
+    uploader_id = auth.uid()
+    and public.is_conversation_member(conversation_id, auth.uid())
+  );
+
+-- REALTIME PUBLICATION
+do $$
+begin
+  alter publication supabase_realtime add table public.messages;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.message_receipts;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.message_reactions;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.conversations;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.conversation_members;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.profiles;
+exception when duplicate_object then null;
+end $$;
+
+-- STORAGE BUCKETS & POLICIES
+insert into storage.buckets (id, name, public)
+values ('avatars', 'avatars', true)
+on conflict (id) do nothing;
+
+insert into storage.buckets (id, name, public)
+values ('chat-attachments', 'chat-attachments', false)
+on conflict (id) do nothing;
+
+drop policy if exists "avatars_public_read" on storage.objects;
+create policy "avatars_public_read"
+  on storage.objects for select
+  to public
+  using (bucket_id = 'avatars');
+
+drop policy if exists "avatars_authenticated_insert" on storage.objects;
+create policy "avatars_authenticated_insert"
+  on storage.objects for insert
+  to authenticated
+  with check (
+    bucket_id = 'avatars'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or (
+        case
+          when (storage.foldername(name))[1] ~ '^group_[0-9a-fA-F-]{36}$'
+          then public.is_conversation_admin(
+            replace((storage.foldername(name))[1], 'group_', '')::uuid,
+            auth.uid()
+          )
+          else false
+        end
+      )
+    )
+  );
+
+drop policy if exists "avatars_authenticated_update" on storage.objects;
+create policy "avatars_authenticated_update"
+  on storage.objects for update
+  to authenticated
+  using (
+    bucket_id = 'avatars'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or (
+        case
+          when (storage.foldername(name))[1] ~ '^group_[0-9a-fA-F-]{36}$'
+          then public.is_conversation_admin(
+            replace((storage.foldername(name))[1], 'group_', '')::uuid,
+            auth.uid()
+          )
+          else false
+        end
+      )
+    )
+  );
+
+drop policy if exists "chat_attachments_member_read" on storage.objects;
+create policy "chat_attachments_member_read"
+  on storage.objects for select
+  to authenticated
+  using (
+    bucket_id = 'chat-attachments'
+    and public.is_conversation_member(((storage.foldername(name))[1])::uuid, auth.uid())
+  );
+
+drop policy if exists "chat_attachments_member_insert" on storage.objects;
+create policy "chat_attachments_member_insert"
+  on storage.objects for insert
+  to authenticated
+  with check (
+    bucket_id = 'chat-attachments'
+    and public.is_conversation_member(((storage.foldername(name))[1])::uuid, auth.uid())
+  );
+
+-- SAFE USERNAME AVAILABILITY CHECK FOR SIGN-UP
+create or replace function public.is_username_available(p_username text)
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select not exists (
+    select 1
+    from public.profiles
+    where lower(username) = lower(trim(p_username))
+  );
+$$;
+
+-- TABLE, SCHEMA, SEQUENCE & FUNCTION GRANTS (RLS enforces row-level access)
+grant usage on schema public to anon, authenticated, service_role;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant all on all tables in schema public to service_role;
+grant usage, select on all sequences in schema public to authenticated, service_role;
+
+grant execute on function public.is_conversation_member(uuid, uuid) to authenticated;
+grant execute on function public.is_conversation_admin(uuid, uuid) to authenticated;
+grant execute on function public.create_direct_conversation(uuid) to authenticated;
+grant execute on function public.create_group_conversation(text, text, uuid[]) to authenticated;
+grant execute on function public.is_username_available(text) to anon, authenticated;
+

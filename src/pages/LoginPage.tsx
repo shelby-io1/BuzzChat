@@ -1,0 +1,228 @@
+import React, { useState } from 'react';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Eye, EyeOff, Lock, Mail, Moon, Sun, ArrowRight } from 'lucide-react';
+import { authService } from '../services/authService';
+import { useAuth } from '../contexts/AuthContext';
+import { useTheme } from '../contexts/ThemeContext';
+import { useToast } from '../contexts/ToastContext';
+import { BuzzChatLogo } from '../components/ui/BuzzChatLogo';
+
+export const LoginPage: React.FC = () => {
+  const { user, loading: authLoading } = useAuth();
+  const { resolvedTheme, toggleTheme } = useTheme();
+  const { showToast } = useToast();
+  const navigate = useNavigate();
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [resending, setResending] = useState(false);
+
+  if (!authLoading && user) {
+    return <Navigate to="/app" replace />;
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNeedsVerification(false);
+
+    if (!email.trim() || !password) {
+      setError('Please enter both your email address and password.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await authService.signIn(email, password);
+      showToast('Signed in to BuzzChat.', 'success');
+      navigate('/app', { replace: true });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to sign in.';
+      if (msg.toLowerCase().includes('email not confirmed')) {
+        setNeedsVerification(true);
+        setError('Your email address has not been verified yet.');
+      } else {
+        setError(msg);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!email.trim()) return;
+    setResending(true);
+    try {
+      await authService.resendVerificationEmail(email);
+      showToast('Confirmation email sent. Check your inbox.', 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not resend confirmation email.',
+        'error'
+      );
+    } finally {
+      setResending(false);
+    }
+  };
+
+  return (
+    <div className="min-h-dvh bg-[var(--cf-canvas)] text-[var(--cf-ink)] flex flex-col lg:grid lg:grid-cols-12">
+      {/* Editorial Left Column */}
+      <aside className="hidden lg:flex lg:col-span-5 flex-col justify-between bg-[#303D32] p-12 text-[#F5F0E5]">
+        <div>
+          <BuzzChatLogo variant="inverted" size="lg" />
+        </div>
+
+        <div className="max-w-md space-y-5">
+          <h1 className="font-serif-editorial text-3xl font-semibold leading-snug text-balance">
+            Feel the buzz, join the chat.
+          </h1>
+          <p className="text-sm leading-relaxed text-[#E9E2D0]/85">
+            Direct threads, organized group spaces, shared documents, and instant read
+            receipts—crafted with deliberate typography and calm matte surfaces.
+          </p>
+        </div>
+
+        <div className="border-t border-[#F5F0E5]/15 pt-5 text-xs text-[#E9E2D0]/70">
+          Protected by Supabase Authentication &amp; Row Level Security
+        </div>
+      </aside>
+
+      {/* Form Column */}
+      <main className="flex flex-1 flex-col justify-between p-6 sm:p-10 lg:col-span-7">
+        <div className="flex items-center justify-between">
+          <div className="lg:hidden">
+            <BuzzChatLogo size="sm" />
+          </div>
+          <div className="ml-auto flex items-center gap-3">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle theme"
+              className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] p-2 text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
+            >
+              {resolvedTheme === 'dark' ? (
+                <Sun className="h-4 w-4" />
+              ) : (
+                <Moon className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="mx-auto my-auto w-full max-w-md py-8">
+          <h2 className="font-serif-editorial text-2xl font-semibold text-[var(--cf-ink)]">
+            Sign in to your workspace
+          </h2>
+          <p className="mt-1.5 text-sm text-[var(--cf-muted)]">
+            Enter your verified email and password to continue.
+          </p>
+
+          {error && (
+            <div
+              role="alert"
+              className="mt-5 rounded-lg border border-[var(--cf-danger)]/40 bg-[var(--cf-danger-bg)] px-4 py-3 text-sm text-[var(--cf-danger)]"
+            >
+              <p>{error}</p>
+              {needsVerification && (
+                <button
+                  type="button"
+                  disabled={resending}
+                  onClick={handleResendVerification}
+                  className="mt-2 text-xs font-semibold underline hover:opacity-80 disabled:opacity-50"
+                >
+                  {resending ? 'Sending...' : 'Resend confirmation email'}
+                </button>
+              )}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
+            <div>
+              <label
+                htmlFor="login-email"
+                className="block text-xs font-medium text-[var(--cf-ink)]"
+              >
+                Email address
+              </label>
+              <div className="relative mt-1.5">
+                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cf-muted)]" />
+                <input
+                  id="login-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@example.com"
+                  className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] py-2.5 pl-10 pr-3.5 text-sm text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--cf-accent)]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="login-password"
+                className="block text-xs font-medium text-[var(--cf-ink)]"
+              >
+                Password
+              </label>
+              <div className="relative mt-1.5">
+                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cf-muted)]" />
+                <input
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] py-2.5 pl-10 pr-10 text-sm text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--cf-accent)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-[var(--cf-muted)] hover:text-[var(--cf-ink)]"
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--cf-accent)] px-4 py-2.5 text-sm font-medium text-[#F5F0E5] hover:bg-[var(--cf-accent-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cf-accent)] disabled:opacity-60"
+            >
+              <span>{submitting ? 'Signing in...' : 'Sign In'}</span>
+              {!submitting && <ArrowRight className="h-4 w-4" />}
+            </button>
+          </form>
+
+          <p className="mt-6 text-center text-sm text-[var(--cf-muted)]">
+            New to BuzzChat?{' '}
+            <Link
+              to="/register"
+              className="font-medium text-[var(--cf-accent)] hover:underline"
+            >
+              Create an account
+            </Link>
+          </p>
+        </div>
+
+        <div className="text-xs text-[var(--cf-muted)] lg:text-right">
+          BuzzChat · Feel the buzz, join the chat.
+        </div>
+      </main>
+    </div>
+  );
+};
