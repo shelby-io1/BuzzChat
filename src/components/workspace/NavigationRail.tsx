@@ -119,7 +119,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
             title={profile?.full_name ? `${profile.full_name} · Profile & Settings` : 'Profile & Settings'}
             aria-label="Open Profile and Settings"
             aria-current={activeTab === 'profile' ? 'page' : undefined}
-            className={`rounded-full p-0.5 transition-all focus-visible:outline-2 focus-visible:outline-[#F5F0E5] ${
+            className={`flex h-9 w-9 items-center justify-center rounded-full leading-none transition-all focus-visible:outline-2 focus-visible:outline-[#F5F0E5] ${
               activeTab === 'profile'
                 ? 'ring-2 ring-[var(--cf-accent)] ring-offset-2 ring-offset-[var(--cf-rail)]'
                 : 'hover:opacity-90'

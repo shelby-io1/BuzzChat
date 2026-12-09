@@ -293,7 +293,7 @@ export const StatusPane: React.FC<StatusPaneProps> = ({
                   className="flex min-w-0 flex-1 items-center gap-3 text-left"
                 >
                   <div
-                    className={`relative rounded-full p-0.5 ${
+                    className={`relative flex shrink-0 items-center justify-center rounded-full p-0.5 ${
                       myStatuses.length > 0
                         ? 'ring-2 ring-[var(--cf-accent)]'
                         : 'ring-1 ring-[var(--cf-border)]'
@@ -364,7 +364,7 @@ export const StatusPane: React.FC<StatusPaneProps> = ({
                           onClick={() => setViewerUserId(group.author.id)}
                           className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-[var(--cf-surface-hover)] transition-colors"
                         >
-                          <div className="rounded-full p-0.5 ring-2 ring-[#22C55E]">
+                          <div className="flex shrink-0 items-center justify-center rounded-full p-0.5 ring-2 ring-[#22C55E]">
                             <Avatar
                               name={group.author.full_name}
                               src={group.author.avatar_url}
@@ -400,7 +400,7 @@ export const StatusPane: React.FC<StatusPaneProps> = ({
                           onClick={() => setViewerUserId(group.author.id)}
                           className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-[var(--cf-surface-hover)] transition-colors"
                         >
-                          <div className="rounded-full p-0.5 ring-2 ring-[var(--cf-border)]">
+                          <div className="flex shrink-0 items-center justify-center rounded-full p-0.5 ring-2 ring-[var(--cf-border)]">
                             <Avatar
                               name={group.author.full_name}
                               src={group.author.avatar_url}
