@@ -44,13 +44,21 @@ export const ContactsPane: React.FC<ContactsPaneProps> = ({
 
   const savedUserIds = new Set(contacts.map((c) => c.contact_user_id));
 
+  const normalizedQuery = searchQuery.trim().replace(/^@+/, '');
+
   useEffect(() => {
+    if (!normalizedQuery) {
+      setDirectoryResults([]);
+      setSearching(false);
+      return;
+    }
+
     let active = true;
     const timer = setTimeout(async () => {
       setSearching(true);
       try {
         const users = await contactService.searchDirectoryUsers(
-          searchQuery,
+          normalizedQuery,
           currentUserId
         );
         if (active) setDirectoryResults(users);
@@ -65,7 +73,7 @@ export const ContactsPane: React.FC<ContactsPaneProps> = ({
       active = false;
       clearTimeout(timer);
     };
-  }, [searchQuery, currentUserId]);
+  }, [normalizedQuery, currentUserId]);
 
   const filteredContacts = contacts.filter((c) => {
     const q = searchQuery.trim().toLowerCase().replace(/^@+/, '');
@@ -147,7 +155,7 @@ export const ContactsPane: React.FC<ContactsPaneProps> = ({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by name, @username, or email..."
+            placeholder="Search contacts or enter exact @username..."
             aria-label="Search contacts and directory"
             className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] py-2 pl-9 pr-8 text-sm text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--cf-accent)]"
           />
@@ -292,62 +300,76 @@ export const ContactsPane: React.FC<ContactsPaneProps> = ({
         {/* Directory Discovery */}
         <section aria-label="User directory">
           <div className="flex items-center justify-between px-4 py-2 text-xs font-semibold text-[var(--cf-muted)]">
-            <span>BuzzChat Directory</span>
+            <span>Find People</span>
             {searching && <span className="font-normal">Searching...</span>}
           </div>
-          <div className="divide-y divide-[var(--cf-border)]/70">
-            {directoryResults
-              .filter((p) => !savedUserIds.has(p.id))
-              .map((user) => (
-                <div
-                  key={user.id}
-                  className="flex items-center justify-between gap-2 px-4 py-2.5 hover:bg-[var(--cf-surface-hover)] transition-colors"
-                >
-                  <button
-                    type="button"
-                    onClick={() => onInspectProfile(user)}
-                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          {!normalizedQuery ? (
+            <p className="px-4 py-3 text-xs leading-relaxed text-[var(--cf-muted)]">
+              Enter a user&apos;s exact <span className="font-medium text-[var(--cf-ink)]">@username</span> to find them, or search by name if they enabled it in Privacy settings.
+            </p>
+          ) : (() => {
+            const nonSavedMatches = directoryResults.filter((p) => !savedUserIds.has(p.id));
+            if (!searching && nonSavedMatches.length === 0) {
+              return (
+                <p className="px-4 py-3 text-xs leading-relaxed text-[var(--cf-muted)]">
+                  No new people matched &ldquo;{searchQuery.trim()}&rdquo;. Check the exact @username, or note that name search requires the user&apos;s Privacy permission.
+                </p>
+              );
+            }
+            return (
+              <div className="divide-y divide-[var(--cf-border)]/70">
+                {nonSavedMatches.map((user) => (
+                  <div
+                    key={user.id}
+                    className="flex items-center justify-between gap-2 px-4 py-2.5 hover:bg-[var(--cf-surface-hover)] transition-colors"
                   >
-                    <Avatar
-                      name={user.full_name}
-                      src={user.avatar_url}
-                      size="sm"
-                      isOnline={onlineUserIds.has(user.id)}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-[var(--cf-ink)]">
-                        {user.full_name}
-                      </p>
-                      <p className="truncate text-xs text-[var(--cf-muted)]">
-                        @{user.username}
-                      </p>
-                    </div>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onInspectProfile(user)}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    >
+                      <Avatar
+                        name={user.full_name}
+                        src={user.avatar_url}
+                        size="sm"
+                        isOnline={onlineUserIds.has(user.id)}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-[var(--cf-ink)]">
+                          {user.full_name}
+                        </p>
+                        <p className="truncate text-xs text-[var(--cf-muted)]">
+                          @{user.username}
+                        </p>
+                      </div>
+                    </button>
 
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={busyId === user.id}
-                      onClick={() => handleAddContact(user)}
-                      title="Save contact"
-                      aria-label={`Add ${user.full_name} to contacts`}
-                      className="rounded-lg p-1.5 text-[var(--cf-ink)] hover:bg-[var(--cf-canvas)] transition-colors disabled:opacity-50"
-                    >
-                      <UserPlus className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onStartDirectChat(user.id)}
-                      title="Start conversation"
-                      aria-label={`Message ${user.full_name}`}
-                      className="rounded-lg p-1.5 text-[var(--cf-accent)] hover:bg-[var(--cf-canvas)] transition-colors"
-                    >
-                      <MessageSquare className="h-4 w-4" />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busyId === user.id}
+                        onClick={() => handleAddContact(user)}
+                        title="Save contact"
+                        aria-label={`Add ${user.full_name} to contacts`}
+                        className="rounded-lg p-1.5 text-[var(--cf-ink)] hover:bg-[var(--cf-canvas)] transition-colors disabled:opacity-50"
+                      >
+                        <UserPlus className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onStartDirectChat(user.id)}
+                        title="Start conversation"
+                        aria-label={`Message ${user.full_name}`}
+                        className="rounded-lg p-1.5 text-[var(--cf-accent)] hover:bg-[var(--cf-canvas)] transition-colors"
+                      >
+                        <MessageSquare className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
-          </div>
+                ))}
+              </div>
+            );
+          })()}
         </section>
       </div>
 

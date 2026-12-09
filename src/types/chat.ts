@@ -22,6 +22,7 @@ export interface UserSettings {
   sound_enabled: boolean;
   show_online_status: boolean;
   show_read_receipts: boolean;
+  allow_search_by_name: boolean;
   enter_to_send: boolean;
   updated_at: string;
 }

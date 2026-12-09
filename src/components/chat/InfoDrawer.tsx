@@ -83,15 +83,55 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
     if (!addingMemberOpen || !conversation) return;
     let active = true;
     const existingIds = new Set(conversation.members.map((m) => m.user_id));
-    contactService.searchDirectoryUsers(memberSearch, currentUserId).then((users) => {
-      if (active) {
-        setCandidateUsers(users.filter((u) => !existingIds.has(u.id)));
+    const clean = memberSearch.trim().replace(/^@+/, '');
+    const q = clean.toLowerCase();
+
+    const matchingContacts: Profile[] = [];
+    const seen = new Set<string>();
+    contactsMap.forEach((contact) => {
+      const p = contact.profile;
+      if (!p || existingIds.has(p.id)) return;
+      if (
+        !q ||
+        (contact.nickname ?? '').toLowerCase().includes(q) ||
+        p.full_name.toLowerCase().includes(q) ||
+        p.username.toLowerCase().includes(q)
+      ) {
+        seen.add(p.id);
+        matchingContacts.push(p);
       }
     });
+
+    if (!clean) {
+      setCandidateUsers(matchingContacts);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      contactService
+        .searchDirectoryUsers(clean, currentUserId)
+        .then((users) => {
+          if (!active) return;
+          const merged = [...matchingContacts];
+          for (const u of users) {
+            if (!existingIds.has(u.id) && !seen.has(u.id)) {
+              seen.add(u.id);
+              merged.push(u);
+            }
+          }
+          setCandidateUsers(merged);
+        })
+        .catch((err) => {
+          console.error(err);
+          if (active) setCandidateUsers(matchingContacts);
+        });
+    }, 200);
+
     return () => {
       active = false;
+      clearTimeout(timer);
     };
-  }, [addingMemberOpen, memberSearch, conversation, currentUserId]);
+  }, [addingMemberOpen, memberSearch, conversation, currentUserId, contactsMap]);
 
   if (!open) return null;
 
@@ -522,7 +562,7 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
                   type="search"
                   value={memberSearch}
                   onChange={(e) => setMemberSearch(e.target.value)}
-                  placeholder="Search users to add..."
+                  placeholder="Search contacts or enter exact @username..."
                   className="w-full rounded border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2.5 py-1.5 text-xs text-[var(--cf-ink)] focus:border-[var(--cf-accent)] focus:outline-none"
                 />
                 <div className="max-h-36 overflow-y-auto divide-y divide-[var(--cf-border)]/60">

@@ -1046,6 +1046,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       <NewChatModal
         open={newChatOpen}
         currentUserId={currentUserId}
+        contacts={contacts}
         onlineUserIds={onlineUserIds}
         onClose={() => setNewChatOpen(false)}
         onSelectUser={handleStartDirectChat}
@@ -1054,6 +1055,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       <NewGroupModal
         open={newGroupOpen}
         currentUserId={currentUserId}
+        contacts={contacts}
         onClose={() => setNewGroupOpen(false)}
         onCreateGroup={handleCreateGroup}
       />

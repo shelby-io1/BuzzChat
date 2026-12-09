@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { contactService } from '../../services/contactService';
 import { Avatar } from '../ui/Avatar';
-import type { Profile } from '../../types/chat';
+import type { Contact, Profile } from '../../types/chat';
 
 interface NewChatModalProps {
   open: boolean;
   currentUserId: string;
+  contacts: Contact[];
   onlineUserIds: Set<string>;
   onClose: () => void;
   onSelectUser: (userId: string) => Promise<void>;
@@ -15,30 +16,73 @@ interface NewChatModalProps {
 export const NewChatModal: React.FC<NewChatModalProps> = ({
   open,
   currentUserId,
+  contacts,
   onlineUserIds,
   onClose,
   onSelectUser,
 }) => {
   const [query, setQuery] = useState('');
-  const [users, setUsers] = useState<Profile[]>([]);
+  const [directoryUsers, setDirectoryUsers] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(false);
+
+  const cleanQuery = query.trim().replace(/^@+/, '');
 
   useEffect(() => {
     if (!open) return;
+    if (!cleanQuery) {
+      setDirectoryUsers([]);
+      setLoading(false);
+      return;
+    }
     let active = true;
     setLoading(true);
-    contactService
-      .searchDirectoryUsers(query, currentUserId)
-      .then((res) => {
-        if (active) setUsers(res);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const timer = setTimeout(() => {
+      contactService
+        .searchDirectoryUsers(cleanQuery, currentUserId)
+        .then((res) => {
+          if (active) setDirectoryUsers(res);
+        })
+        .catch((err) => {
+          console.error(err);
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }, 200);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
-  }, [open, query, currentUserId]);
+  }, [open, cleanQuery, currentUserId]);
+
+  const users = useMemo(() => {
+    const q = cleanQuery.toLowerCase();
+    const seen = new Set<string>();
+    const merged: Profile[] = [];
+
+    for (const c of contacts) {
+      const p = c.profile;
+      if (!p || p.id === currentUserId) continue;
+      if (
+        !q ||
+        (c.nickname ?? '').toLowerCase().includes(q) ||
+        p.full_name.toLowerCase().includes(q) ||
+        p.username.toLowerCase().includes(q)
+      ) {
+        seen.add(p.id);
+        merged.push(p);
+      }
+    }
+
+    for (const u of directoryUsers) {
+      if (!seen.has(u.id)) {
+        seen.add(u.id);
+        merged.push(u);
+      }
+    }
+
+    return merged;
+  }, [contacts, directoryUsers, cleanQuery, currentUserId]);
 
   useEffect(() => {
     if (!open) return;
@@ -85,7 +129,7 @@ export const NewChatModal: React.FC<NewChatModalProps> = ({
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search people by name or @username..."
+              placeholder="Search contacts or enter exact @username..."
               className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] py-2 pl-9 pr-3 text-sm text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none"
             />
           </div>
@@ -94,11 +138,13 @@ export const NewChatModal: React.FC<NewChatModalProps> = ({
         <div className="flex-1 overflow-y-auto divide-y divide-[var(--cf-border)]/70">
           {loading ? (
             <p className="p-6 text-center text-xs text-[var(--cf-muted)]">
-              Loading directory...
+              Searching...
             </p>
           ) : users.length === 0 ? (
             <p className="p-6 text-center text-xs text-[var(--cf-muted)]">
-              No matching users found.
+              {cleanQuery
+                ? 'No matching users found. Enter their exact @username, or search by name if they allow it in Settings.'
+                : 'No saved contacts yet. Enter someone’s exact @username to start a conversation.'}
             </p>
           ) : (
             users.map((u) => (

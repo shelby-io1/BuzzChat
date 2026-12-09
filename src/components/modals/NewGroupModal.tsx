@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Search, X } from 'lucide-react';
 import { contactService } from '../../services/contactService';
 import { Avatar } from '../ui/Avatar';
-import type { Profile } from '../../types/chat';
+import type { Contact, Profile } from '../../types/chat';
 
 interface NewGroupModalProps {
   open: boolean;
   currentUserId: string;
+  contacts: Contact[];
   onClose: () => void;
   onCreateGroup: (params: {
     title: string;
@@ -18,26 +19,79 @@ interface NewGroupModalProps {
 export const NewGroupModal: React.FC<NewGroupModalProps> = ({
   open,
   currentUserId,
+  contacts,
   onClose,
   onCreateGroup,
 }) => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [query, setQuery] = useState('');
-  const [users, setUsers] = useState<Profile[]>([]);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [directoryUsers, setDirectoryUsers] = useState<Profile[]>([]);
+  const [selectedProfiles, setSelectedProfiles] = useState<Map<string, Profile>>(new Map());
   const [submitting, setSubmitting] = useState(false);
+
+  const cleanQuery = query.trim().replace(/^@+/, '');
 
   useEffect(() => {
     if (!open) return;
+    if (!cleanQuery) {
+      setDirectoryUsers([]);
+      return;
+    }
     let active = true;
-    contactService.searchDirectoryUsers(query, currentUserId).then((res) => {
-      if (active) setUsers(res);
-    });
+    const timer = setTimeout(() => {
+      contactService
+        .searchDirectoryUsers(cleanQuery, currentUserId)
+        .then((res) => {
+          if (active) setDirectoryUsers(res);
+        })
+        .catch((err) => {
+          console.error(err);
+        });
+    }, 200);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
-  }, [open, query, currentUserId]);
+  }, [open, cleanQuery, currentUserId]);
+
+  const users = useMemo(() => {
+    const q = cleanQuery.toLowerCase();
+    const seen = new Set<string>();
+    const merged: Profile[] = [];
+
+    for (const c of contacts) {
+      const p = c.profile;
+      if (!p || p.id === currentUserId) continue;
+      if (
+        !q ||
+        (c.nickname ?? '').toLowerCase().includes(q) ||
+        p.full_name.toLowerCase().includes(q) ||
+        p.username.toLowerCase().includes(q)
+      ) {
+        seen.add(p.id);
+        merged.push(p);
+      }
+    }
+
+    for (const u of directoryUsers) {
+      if (!seen.has(u.id)) {
+        seen.add(u.id);
+        merged.push(u);
+      }
+    }
+
+    if (!q) {
+      selectedProfiles.forEach((p, id) => {
+        if (!seen.has(id)) {
+          seen.add(id);
+          merged.push(p);
+        }
+      });
+    }
+
+    return merged;
+  }, [contacts, directoryUsers, selectedProfiles, cleanQuery, currentUserId]);
 
   useEffect(() => {
     if (!open) return;
@@ -50,11 +104,11 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
 
   if (!open) return null;
 
-  const toggleMember = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+  const toggleMember = (profile: Profile) => {
+    setSelectedProfiles((prev) => {
+      const next = new Map(prev);
+      if (next.has(profile.id)) next.delete(profile.id);
+      else next.set(profile.id, profile);
       return next;
     });
   };
@@ -67,11 +121,12 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
       await onCreateGroup({
         title,
         description,
-        memberIds: Array.from(selectedIds),
+        memberIds: Array.from(selectedProfiles.keys()),
       });
       setTitle('');
       setDescription('');
-      setSelectedIds(new Set());
+      setQuery('');
+      setSelectedProfiles(new Map());
       onClose();
     } finally {
       setSubmitting(false);
@@ -148,7 +203,7 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
                   type="search"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Filter members to invite..."
+                  placeholder="Search contacts or enter exact @username..."
                   className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] py-2 pl-9 pr-3 text-xs text-[var(--cf-ink)] focus:border-[var(--cf-accent)] focus:outline-none"
                 />
               </div>
@@ -156,41 +211,49 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-[var(--cf-border)]/70">
-            {users.map((u) => {
-              const selected = selectedIds.has(u.id);
-              return (
-                <button
-                  key={u.id}
-                  type="button"
-                  onClick={() => toggleMember(u.id)}
-                  className="flex w-full items-center justify-between gap-3 px-5 py-2.5 text-left hover:bg-[var(--cf-surface)] transition-colors"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <Avatar name={u.full_name} src={u.avatar_url} size="sm" />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">{u.full_name}</p>
-                      <p className="truncate text-xs text-[var(--cf-muted)]">
-                        @{u.username}
-                      </p>
-                    </div>
-                  </div>
-                  <div
-                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
-                      selected
-                        ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[#F5F0E5]'
-                        : 'border-[var(--cf-border)] bg-[var(--cf-canvas)]'
-                    }`}
+            {users.length === 0 ? (
+              <p className="p-6 text-center text-xs text-[var(--cf-muted)]">
+                {cleanQuery
+                  ? 'No matching users found. Enter their exact @username, or search by name if they allow it in Settings.'
+                  : 'No saved contacts yet. Enter someone’s exact @username to invite them.'}
+              </p>
+            ) : (
+              users.map((u) => {
+                const selected = selectedProfiles.has(u.id);
+                return (
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => toggleMember(u)}
+                    className="flex w-full items-center justify-between gap-3 px-5 py-2.5 text-left hover:bg-[var(--cf-surface)] transition-colors"
                   >
-                    {selected && <Check className="h-3.5 w-3.5" />}
-                  </div>
-                </button>
-              );
-            })}
+                    <div className="flex min-w-0 items-center gap-3">
+                      <Avatar name={u.full_name} src={u.avatar_url} size="sm" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">{u.full_name}</p>
+                        <p className="truncate text-xs text-[var(--cf-muted)]">
+                          @{u.username}
+                        </p>
+                      </div>
+                    </div>
+                    <div
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
+                        selected
+                          ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[#F5F0E5]'
+                          : 'border-[var(--cf-border)] bg-[var(--cf-canvas)]'
+                      }`}
+                    >
+                      {selected && <Check className="h-3.5 w-3.5" />}
+                    </div>
+                  </button>
+                );
+              })
+            )}
           </div>
 
           <div className="flex items-center justify-between border-t border-[var(--cf-border)] px-5 py-3.5">
             <span className="text-xs tabular-nums text-[var(--cf-muted)]">
-              {selectedIds.size} selected
+              {selectedProfiles.size} selected
             </span>
             <div className="flex items-center gap-2">
               <button

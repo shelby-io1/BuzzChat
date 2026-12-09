@@ -17,27 +17,37 @@ export const contactService = {
   async searchDirectoryUsers(query: string, currentUserId: string): Promise<Profile[]> {
     const supabase = getSupabaseClient();
     const clean = query.trim().replace(/^@+/, '');
-    let request = supabase
-      .from('profiles')
-      .select('*')
-      .neq('id', currentUserId)
-      .order('full_name', { ascending: true })
-      .limit(25);
+    if (!clean) {
+      return [];
+    }
 
-    if (clean) {
+    const { data, error } = await supabase.rpc('search_directory_users', {
+      p_query: clean,
+    });
+
+    if (!error) {
+      return ((data ?? []) as Profile[]).filter((p) => p.id !== currentUserId);
+    }
+
+    // Graceful fallback if the SQL migration hasn't been applied yet:
+    // enforce exact username match (case-insensitive, no partial wildcards).
+    const code = (error as { code?: string }).code;
+    if (code === 'PGRST202' || code === '42883') {
       const escaped = clean
-        .replace(/[,()]/g, '')
         .replace(/\\/g, '\\\\')
         .replace(/%/g, '\\%')
         .replace(/_/g, '\\_');
-      request = request.or(
-        `username.ilike.%${escaped}%,full_name.ilike.%${escaped}%,email.ilike.%${escaped}%`
-      );
+      const { data: fallbackData, error: fallbackError } = await supabase
+        .from('profiles')
+        .select('*')
+        .neq('id', currentUserId)
+        .ilike('username', escaped)
+        .limit(25);
+      if (fallbackError) throw fallbackError;
+      return (fallbackData ?? []) as Profile[];
     }
 
-    const { data, error } = await request;
-    if (error) throw error;
-    return (data ?? []) as Profile[];
+    throw error;
   },
 
   async addContact(ownerId: string, contactUserId: string, nickname?: string): Promise<Contact> {

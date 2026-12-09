@@ -29,9 +29,13 @@ create table if not exists public.user_settings (
   sound_enabled boolean not null default true,
   show_online_status boolean not null default true,
   show_read_receipts boolean not null default true,
+  allow_search_by_name boolean not null default false,
   enter_to_send boolean not null default true,
   updated_at timestamptz not null default now()
 );
+
+alter table public.user_settings
+  add column if not exists allow_search_by_name boolean not null default false;
 
 -- 3. CONTACTS
 create table if not exists public.contacts (
@@ -717,6 +721,45 @@ as $$
   );
 $$;
 
+-- PRIVACY-AWARE DIRECTORY SEARCH
+-- Matches exact @username, or partial full_name only when the target user opted in via user_settings.allow_search_by_name.
+create or replace function public.search_directory_users(p_query text)
+returns setof public.profiles
+language plpgsql
+security definer
+stable
+set search_path = public
+as $$
+declare
+  v_caller uuid := auth.uid();
+  v_clean text := trim(regexp_replace(coalesce(p_query, ''), '^@+', ''));
+  v_escaped text;
+begin
+  if v_caller is null or v_clean = '' then
+    return;
+  end if;
+
+  v_escaped := replace(replace(replace(v_clean, '\', '\\'), '%', '\%'), '_', '\_');
+
+  return query
+  select p.*
+  from public.profiles p
+  left join public.user_settings s on s.user_id = p.id
+  where p.id <> v_caller
+    and (
+      lower(p.username) = lower(v_clean)
+      or (
+        coalesce(s.allow_search_by_name, false) = true
+        and p.full_name ilike '%' || v_escaped || '%' escape '\'
+      )
+    )
+  order by
+    case when lower(p.username) = lower(v_clean) then 0 else 1 end,
+    p.full_name asc
+  limit 25;
+end;
+$$;
+
 -- TABLE, SCHEMA, SEQUENCE & FUNCTION GRANTS (RLS enforces row-level access)
 grant usage on schema public to anon, authenticated, service_role;
 grant select, insert, update, delete on all tables in schema public to authenticated;
@@ -728,4 +771,5 @@ grant execute on function public.is_conversation_admin(uuid, uuid) to authentica
 grant execute on function public.create_direct_conversation(uuid) to authenticated;
 grant execute on function public.create_group_conversation(text, text, uuid[]) to authenticated;
 grant execute on function public.is_username_available(text) to anon, authenticated;
+grant execute on function public.search_directory_users(text) to authenticated;
 

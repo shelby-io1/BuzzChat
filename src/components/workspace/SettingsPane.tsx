@@ -34,6 +34,7 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({ onSignOutRequest }) 
       | 'sound_enabled'
       | 'show_online_status'
       | 'show_read_receipts'
+      | 'allow_search_by_name'
       | 'enter_to_send',
     value: boolean
   ) => {
@@ -164,6 +165,12 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({ onSignOutRequest }) 
             description="Confirm when you have read incoming messages"
             checked={settings?.show_read_receipts ?? true}
             onChange={(v) => handleToggle('show_read_receipts', v)}
+          />
+          <ToggleRow
+            label="Allow search by name"
+            description="Let others find you by your name; otherwise your full @username is required"
+            checked={settings?.allow_search_by_name ?? false}
+            onChange={(v) => handleToggle('allow_search_by_name', v)}
           />
         </section>
 
