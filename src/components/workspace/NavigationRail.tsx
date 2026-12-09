@@ -68,7 +68,9 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
             <BuzzChatMark size={40} variant="inverted" />
           </button>
 
-          {navItems.map((item) => {
+          {navItems
+            .filter((item) => item.id !== 'profile')
+            .map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -114,9 +116,14 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
           <button
             type="button"
             onClick={() => onSelectTab('profile')}
-            title={profile?.full_name || 'Your Profile'}
-            aria-label="Open your profile"
-            className="rounded-full focus-visible:outline-2 focus-visible:outline-[#F5F0E5]"
+            title={profile?.full_name ? `${profile.full_name} · Profile & Settings` : 'Profile & Settings'}
+            aria-label="Open Profile and Settings"
+            aria-current={activeTab === 'profile' ? 'page' : undefined}
+            className={`rounded-full p-0.5 transition-all focus-visible:outline-2 focus-visible:outline-[#F5F0E5] ${
+              activeTab === 'profile'
+                ? 'ring-2 ring-[var(--cf-accent)] ring-offset-2 ring-offset-[var(--cf-rail)]'
+                : 'hover:opacity-90'
+            }`}
           >
             <Avatar
               name={profile?.full_name || 'Me'}

@@ -303,7 +303,7 @@ export const ProfilePane: React.FC<ProfilePaneProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-2">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={saving}
@@ -311,14 +311,6 @@ export const ProfilePane: React.FC<ProfilePaneProps> = ({
               className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors disabled:opacity-50"
             >
               {displayedAvatarUrl ? 'Change photo' : 'Upload photo'}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenShareHandle}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--cf-accent)] hover:bg-[var(--cf-surface-hover)] transition-colors"
-            >
-              <QrCode className="h-3.5 w-3.5" />
-              <span>Share @username</span>
             </button>
             {displayedAvatarUrl && (
               <button

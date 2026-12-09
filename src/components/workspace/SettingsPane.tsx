@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bell, Eye, Lock, LogOut, Monitor, Moon, Sun } from 'lucide-react';
+import { Bell, Eye, Lock, Monitor, Moon, Sun } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -7,12 +7,11 @@ import { authService } from '../../services/authService';
 import type { ThemePreference } from '../../types/chat';
 
 interface SettingsPaneProps {
-  onSignOutRequest: () => void;
+  onSignOutRequest?: () => void;
   embedded?: boolean;
 }
 
 export const SettingsPane: React.FC<SettingsPaneProps> = ({
-  onSignOutRequest,
   embedded = false,
 }) => {
   const { settings, updateUserSettings } = useAuth();
@@ -219,15 +218,6 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
               </button>
             </div>
           </form>
-
-          <button
-            type="button"
-            onClick={onSignOutRequest}
-            className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--cf-danger)]/40 bg-[var(--cf-danger-bg)] px-4 py-2 text-xs font-medium text-[var(--cf-danger)] hover:opacity-90 transition-opacity"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>Sign out of BuzzChat</span>
-          </button>
         </section>
       </div>
     </div>
