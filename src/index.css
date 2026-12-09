@@ -81,6 +81,83 @@
   }
 }
 
+@keyframes buzz-wave-flow {
+  0% {
+    stroke-dashoffset: 28;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes buzz-bubble-float {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-0.8px) scale(1.025);
+  }
+}
+
+@keyframes buzz-spark-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+@keyframes buzz-ring-ripple {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.96);
+  }
+  70% {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+
+.buzz-logo-bubble {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: buzz-bubble-float 3.2s ease-in-out infinite;
+}
+
+.buzz-logo-wave-pulse {
+  stroke-dasharray: 9 19;
+  animation: buzz-wave-flow 1.9s linear infinite;
+}
+
+.buzz-logo-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: buzz-spark-pulse 2.2s ease-in-out infinite;
+}
+
+.buzz-logo-ripple {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: buzz-ring-ripple 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.buzz-logo-group:hover .buzz-logo-wave-pulse {
+  animation-duration: 0.9s;
+}
+
+.buzz-logo-group:hover .buzz-logo-bubble {
+  animation-duration: 1.4s;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
