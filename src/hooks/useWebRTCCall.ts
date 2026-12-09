@@ -775,26 +775,25 @@ export function useWebRTCCall({
     const nextFacing: CameraFacingMode = prevFacing === 'user' ? 'environment' : 'user';
     const currentVideoTrack = stream.getVideoTracks()[0];
     const currentDeviceId = currentVideoTrack?.getSettings?.().deviceId;
+    const audioTracks = stream.getAudioTracks();
 
-    // Inspect available video devices BEFORE stopping the active track so labels/IDs are populated
-    let alternateDeviceId: string | undefined;
+    // Collect candidate alternate video devices BEFORE releasing the active track
+    let alternateDeviceIds: string[] = [];
     try {
       const devices = (await navigator.mediaDevices.enumerateDevices()).filter(
-        (d) => d.kind === 'videoinput'
+        (d) => d.kind === 'videoinput' && d.deviceId && d.deviceId !== currentDeviceId
       );
-      if (devices.length > 1) {
+      if (devices.length > 0) {
         const targetRegex =
           nextFacing === 'environment'
             ? /back|rear|environment/i
             : /front|user|facetime|selfie/i;
-        const matched =
-          devices.find(
-            (d) => d.deviceId !== currentDeviceId && targetRegex.test(d.label)
-          ) ?? devices.find((d) => d.deviceId && d.deviceId !== currentDeviceId);
-        alternateDeviceId = matched?.deviceId;
+        const preferred = devices.filter((d) => targetRegex.test(d.label));
+        const others = devices.filter((d) => !targetRegex.test(d.label));
+        alternateDeviceIds = [...preferred, ...others].map((d) => d.deviceId);
       }
     } catch {
-      // Ignore enumerateDevices failure; facingMode constraints will still run
+      // Ignore enumerateDevices errors; facingMode constraints still work
     }
 
     // Locate the RTCRtpSender BEFORE stopping the track so replaceTrack always finds it
@@ -808,63 +807,71 @@ export function useWebRTCCall({
         ?.sender ??
       null;
 
-    // IMPORTANT on iOS Safari & Android Chrome: mobile hardware cannot open two cameras
-    // at the same time — we MUST stop the active video track before requesting the other camera.
-    if (currentVideoTrack) {
-      stream.removeTrack(currentVideoTrack);
-      currentVideoTrack.stop();
-    }
-
-    const acquireTrack = async (
-      constraints: MediaTrackConstraints
-    ): Promise<MediaStream | null> => {
-      try {
-        return await navigator.mediaDevices.getUserMedia({
-          video: constraints,
-          audio: false,
-        });
-      } catch {
-        return null;
-      }
-    };
-
+    // Android Chrome (Camera2 HAL) throws "NotReadableError: Could not start video source"
+    // if the previous camera is still bound to RTCRtpSender, <video>.srcObject, or hasn't
+    // finished releasing asynchronously (~200-300ms). Detach everything and pause briefly.
     try {
-      let newVideoStream: MediaStream | null =
-        (await acquireTrack({
-          facingMode: { exact: nextFacing },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        })) ??
-        (alternateDeviceId
-          ? await acquireTrack({
-              deviceId: { exact: alternateDeviceId },
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-            })
-          : null) ??
-        (await acquireTrack({
-          facingMode: nextFacing,
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        }));
+      if (videoSender) {
+        await videoSender.replaceTrack(null).catch(() => undefined);
+      }
+      if (currentVideoTrack) {
+        stream.removeTrack(currentVideoTrack);
+        currentVideoTrack.stop();
+      }
+      const audioOnlyStream = new MediaStream(audioTracks);
+      localStreamRef.current = audioOnlyStream;
+      setLocalStream(audioOnlyStream);
+
+      const wait = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+      await wait(250);
+
+      const acquireTrack = async (
+        constraints: MediaTrackConstraints | true
+      ): Promise<MediaStream | null> => {
+        try {
+          return await navigator.mediaDevices.getUserMedia({
+            video: constraints,
+            audio: false,
+          });
+        } catch {
+          return null;
+        }
+      };
+
+      // 1. Try exact facingMode (retry once after a short pause if Android HAL is still releasing)
+      let newVideoStream = await acquireTrack({ facingMode: { exact: nextFacing } });
+      if (!newVideoStream) {
+        await wait(250);
+        newVideoStream = await acquireTrack({ facingMode: { exact: nextFacing } });
+      }
+
+      // 2. Try each alternate videoinput deviceId (skips unusable depth/macro lenses on multi-cam phones)
+      if (!newVideoStream && alternateDeviceIds.length > 0) {
+        for (const deviceId of alternateDeviceIds) {
+          newVideoStream = await acquireTrack({ deviceId: { exact: deviceId } });
+          if (newVideoStream) break;
+        }
+      }
+
+      // 3. Soft facingMode fallback
+      if (!newVideoStream) {
+        newVideoStream = await acquireTrack({ facingMode: nextFacing });
+      }
 
       let resolvedFacing: CameraFacingMode = nextFacing;
 
-      // If switching failed (e.g. single-camera laptop), restore the previous camera gracefully
+      // 4. If no second camera exists, gracefully restore the previous camera
       if (!newVideoStream) {
+        await wait(150);
         newVideoStream =
-          (await acquireTrack({
-            facingMode: prevFacing,
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          })) ?? (await acquireTrack({ width: { ideal: 1280 }, height: { ideal: 720 } }));
+          (await acquireTrack({ facingMode: prevFacing })) ?? (await acquireTrack(true));
         resolvedFacing = prevFacing;
         onNotify('Only one camera is available on this device.', 'info');
       }
 
       const newTrack = newVideoStream?.getVideoTracks()[0];
       if (!newTrack) {
-        throw new Error('Could not activate camera.');
+        throw new Error('Could not restart camera. Please toggle camera off and on.');
       }
 
       const detectedFacing = newTrack.getSettings?.().facingMode;
@@ -877,7 +884,7 @@ export function useWebRTCCall({
         videoSenderRef.current = videoSender;
       }
 
-      const updatedStream = new MediaStream([...stream.getAudioTracks(), newTrack]);
+      const updatedStream = new MediaStream([...audioTracks, newTrack]);
       localStreamRef.current = updatedStream;
       setLocalStream(updatedStream);
       setFacingMode(resolvedFacing);

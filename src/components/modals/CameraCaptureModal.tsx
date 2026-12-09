@@ -93,6 +93,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
 
   const startCamera = useCallback(
     async (preferredFacing: 'user' | 'environment') => {
+      const hadStream = Boolean(streamRef.current);
       stopCamera();
       setCameraError(null);
       setStarting(true);
@@ -105,8 +106,13 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
         return;
       }
 
+      // Give Android Camera2 HAL a brief moment to release the previous lens on flip
+      if (hadStream) {
+        await new Promise<void>((r) => window.setTimeout(r, 220));
+      }
+
       const tryAcquire = async (
-        videoConstraint: MediaTrackConstraints,
+        videoConstraint: MediaTrackConstraints | true,
         withAudio: boolean
       ): Promise<MediaStream | null> => {
         try {
@@ -120,21 +126,11 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       };
 
       try {
-        // Try exact facingMode first (for front/back switch on phones), then ideal, then default;
-        // also fall back to video-only if microphone permission is unavailable
         const exactVideo: MediaTrackConstraints = {
           facingMode: { exact: preferredFacing },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
         };
         const idealVideo: MediaTrackConstraints = {
           facingMode: preferredFacing,
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        };
-        const anyVideo: MediaTrackConstraints = {
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
         };
 
         const stream =
@@ -142,8 +138,8 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
           (await tryAcquire(exactVideo, false)) ??
           (await tryAcquire(idealVideo, true)) ??
           (await tryAcquire(idealVideo, false)) ??
-          (await tryAcquire(anyVideo, true)) ??
-          (await tryAcquire(anyVideo, false));
+          (await tryAcquire(true, true)) ??
+          (await tryAcquire(true, false));
 
         if (!stream) {
           throw new Error('Camera unavailable');
