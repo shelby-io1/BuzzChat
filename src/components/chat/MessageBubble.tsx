@@ -23,6 +23,75 @@ import { storageService } from '../../services/storageService';
 import type { Attachment, Message, MessageReaction } from '../../types/chat';
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '🙏', '🎉'];
+const URL_REGEX = /(https?:\/\/[^\s<]+|www\.[^\s<]+)/gi;
+
+function renderMessageWithLinks(text: string, isOwn: boolean): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  URL_REGEX.lastIndex = 0;
+
+  let match: RegExpExecArray | null;
+  while ((match = URL_REGEX.exec(text)) !== null) {
+    const start = match.index;
+    if (start > lastIndex) {
+      parts.push(text.slice(lastIndex, start));
+    }
+
+    let raw = match[0];
+    let trailing = '';
+    while (raw.length > 0 && /[.,!?;:'")\]]$/.test(raw)) {
+      const lastChar = raw[raw.length - 1];
+      if (lastChar === ')' && (raw.match(/\(/g)?.length ?? 0) >= (raw.match(/\)/g)?.length ?? 0)) {
+        break;
+      }
+      trailing = lastChar + trailing;
+      raw = raw.slice(0, -1);
+    }
+
+    const candidateHref = raw.toLowerCase().startsWith('www.') ? `https://${raw}` : raw;
+    let safeHref: string | null = null;
+    try {
+      const parsed = new URL(candidateHref);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        safeHref = parsed.href;
+      }
+    } catch {
+      safeHref = null;
+    }
+
+    if (safeHref) {
+      parts.push(
+        <a
+          key={`link-${start}-${raw}`}
+          href={safeHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`underline underline-offset-2 break-all transition-colors ${
+            isOwn
+              ? 'text-[#60A5FA] hover:text-[#93C5FD] decoration-[#60A5FA]/75'
+              : 'text-[#2563EB] hover:text-[#1D4ED8] dark:text-[#60A5FA] dark:hover:text-[#93C5FD]'
+          }`}
+        >
+          {raw}
+        </a>
+      );
+    } else {
+      parts.push(raw);
+    }
+
+    if (trailing) {
+      parts.push(trailing);
+    }
+
+    lastIndex = start + match[0].length;
+  }
+
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+
+  return parts.length > 0 ? parts : [text];
+}
 
 interface MessageBubbleProps {
   message: Message;
@@ -146,18 +215,18 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   return (
     <div
       id={`msg-${message.id}`}
-      className={`group flex flex-col ${isOwn ? 'items-end' : 'items-start'} ${
+      className={`group flex w-full min-w-0 flex-col ${isOwn ? 'items-end' : 'items-start'} ${
         highlighted ? 'rounded-lg bg-[var(--cf-accent)]/10 px-2 py-1 transition-colors' : ''
       }`}
     >
       <div
-        className={`relative flex max-w-[88%] sm:max-w-[75%] md:max-w-[65ch] flex-col gap-1 ${
+        className={`relative flex min-w-0 max-w-[88%] sm:max-w-[75%] md:max-w-[65ch] flex-col gap-1 ${
           isOwn ? 'items-end sm:flex-row-reverse sm:items-end sm:gap-2' : 'items-start sm:flex-row sm:items-end sm:gap-2'
         }`}
       >
         {/* Bubble Surface */}
         <div
-          className={`rounded-xl px-3.5 py-2.5 border ${
+          className={`min-w-0 max-w-full rounded-xl px-3.5 py-2.5 border ${
             isOwn
               ? 'border-[#303D32] bg-[var(--cf-bubble-out)] text-[var(--cf-bubble-out-ink)]'
               : 'border-[var(--cf-border)] bg-[var(--cf-bubble-in)] text-[var(--cf-bubble-in-ink)]'
@@ -358,8 +427,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
               {/* Message Text */}
               {message.content && (
-                <p className="whitespace-pre-wrap break-words text-[14.5px] leading-relaxed">
-                  {message.content}
+                <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[14.5px] leading-relaxed">
+                  {renderMessageWithLinks(message.content, isOwn)}
                 </p>
               )}
             </>
