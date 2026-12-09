@@ -44,6 +44,21 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
   const [filter, setFilter] = useState<'all' | 'missed'>('all');
   const [newCallOpen, setNewCallOpen] = useState(false);
 
+  const seenStorageKey = `buzzchat_missed_calls_seen_${currentUserId}`;
+  const [seenMissedAt, setSeenMissedAt] = useState<number>(() => {
+    if (!currentUserId) return 0;
+    const raw = window.localStorage.getItem(`buzzchat_missed_calls_seen_${currentUserId}`);
+    const parsed = raw ? Number.parseInt(raw, 10) : 0;
+    return Number.isFinite(parsed) ? parsed : 0;
+  });
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    const raw = window.localStorage.getItem(seenStorageKey);
+    const parsed = raw ? Number.parseInt(raw, 10) : 0;
+    setSeenMissedAt(Number.isFinite(parsed) ? parsed : 0);
+  }, [currentUserId, seenStorageKey]);
+
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -88,8 +103,7 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
         if (!parsed || !conv) return null;
         const display = getConversationDisplay(conv, currentUserId, contactsMap);
         const isOutgoing = msg.sender_id === currentUserId;
-        const isMissedForMe =
-          !isOutgoing && (parsed.outcome === 'missed' || parsed.outcome === 'declined');
+        const isMissedForMe = !isOutgoing && parsed.outcome === 'missed';
         return {
           msg,
           parsed,
@@ -103,17 +117,27 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
       .filter((item) => (filter === 'missed' ? item.isMissedForMe : true));
   }, [callMessages, conversationMap, currentUserId, contactsMap, filter]);
 
-  const missedCount = useMemo(() => {
+  // Only count unseen incoming missed calls from active conversations
+  const unseenMissedCount = useMemo(() => {
     return callMessages.reduce((acc, msg) => {
       const parsed = parseCallLogMessage(msg.content);
-      if (!parsed) return acc;
+      if (!parsed || !conversationMap.has(msg.conversation_id)) return acc;
       const isOutgoing = msg.sender_id === currentUserId;
-      if (!isOutgoing && (parsed.outcome === 'missed' || parsed.outcome === 'declined')) {
+      const createdMs = new Date(msg.created_at).getTime();
+      if (!isOutgoing && parsed.outcome === 'missed' && createdMs > seenMissedAt) {
         return acc + 1;
       }
       return acc;
     }, 0);
-  }, [callMessages, currentUserId]);
+  }, [callMessages, conversationMap, currentUserId, seenMissedAt]);
+
+  // Clear the unseen missed badge once the user views the Missed tab
+  useEffect(() => {
+    if (filter !== 'missed' || loading || unseenMissedCount === 0) return;
+    const now = Date.now();
+    setSeenMissedAt(now);
+    window.localStorage.setItem(seenStorageKey, String(now));
+  }, [filter, loading, unseenMissedCount, seenStorageKey]);
 
   return (
     <div className="flex h-full flex-col bg-[var(--cf-surface)]">
@@ -158,7 +182,7 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
             }`}
           >
             <span>Missed</span>
-            {missedCount > 0 && (
+            {unseenMissedCount > 0 && (
               <span
                 className={`tabular-nums flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold ${
                   filter === 'missed'
@@ -166,7 +190,7 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
                     : 'bg-[var(--cf-danger)] text-[#F5F0E5]'
                 }`}
               >
-                {missedCount > 99 ? '99+' : missedCount}
+                {unseenMissedCount > 99 ? '99+' : unseenMissedCount}
               </span>
             )}
           </button>
