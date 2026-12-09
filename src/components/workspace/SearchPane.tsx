@@ -111,16 +111,6 @@ export const SearchPane: React.FC<SearchPaneProps> = ({
             Find people and send message requests
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onOpenShareHandle}
-          title="Share my @username & QR"
-          aria-label="Share my username and QR code"
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
-        >
-          <QrCode className="h-4 w-4 text-[var(--cf-accent)]" />
-          <span>My QR</span>
-        </button>
       </div>
 
       {/* Search Bar */}
