@@ -21,8 +21,10 @@ export const ProfilePane: React.FC = () => {
   const [fullName, setFullName] = useState(profile?.full_name ?? '');
   const [username, setUsername] = useState(profile?.username ?? '');
   const [bio, setBio] = useState(profile?.bio ?? '');
+  const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
+  const [pendingAvatarPreview, setPendingAvatarPreview] = useState<string | null>(null);
+  const [removeAvatarPending, setRemoveAvatarPending] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -33,6 +35,16 @@ export const ProfilePane: React.FC = () => {
       setFormError(null);
     }
   }, [profile]);
+
+  useEffect(() => {
+    if (!pendingAvatarFile) {
+      setPendingAvatarPreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(pendingAvatarFile);
+    setPendingAvatarPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [pendingAvatarFile]);
 
   if (!user) return null;
 
@@ -103,45 +115,30 @@ export const ProfilePane: React.FC = () => {
     );
   }
 
-  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    setUploadingAvatar(true);
     setFormError(null);
     try {
-      const publicUrl = await storageService.uploadAvatar(user.id, file);
-      const updated = await authService.updateProfile(user.id, {
-        avatar_url: publicUrl,
-      });
-      updateLocalProfile(updated);
-      showToast('Profile photo updated.', 'success');
+      storageService.validateFile(file, true);
+      setPendingAvatarFile(file);
+      setRemoveAvatarPending(false);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to upload avatar.';
+      const msg = err instanceof Error ? err.message : 'Invalid image file.';
       setFormError(msg);
       showToast(msg, 'error');
-    } finally {
-      setUploadingAvatar(false);
-      e.target.value = '';
     }
   };
 
-  const handleRemoveAvatar = async () => {
-    if (!profile.avatar_url) return;
-    setUploadingAvatar(true);
+  const handleRemoveAvatar = () => {
     setFormError(null);
-    try {
-      const updated = await authService.updateProfile(user.id, {
-        avatar_url: null,
-      });
-      updateLocalProfile(updated);
-      showToast('Profile photo removed.', 'info');
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Could not remove profile photo.';
-      setFormError(msg);
-      showToast(msg, 'error');
-    } finally {
-      setUploadingAvatar(false);
+    if (pendingAvatarFile) {
+      setPendingAvatarFile(null);
+      return;
     }
+    if (!profile.avatar_url) return;
+    setRemoveAvatarPending(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -162,11 +159,21 @@ export const ProfilePane: React.FC = () => {
 
     setSaving(true);
     try {
+      let nextAvatarUrl: string | null | undefined = undefined;
+      if (pendingAvatarFile) {
+        nextAvatarUrl = await storageService.uploadAvatar(user.id, pendingAvatarFile);
+      } else if (removeAvatarPending) {
+        nextAvatarUrl = null;
+      }
+
       const updated = await authService.updateProfile(user.id, {
         full_name: trimmedName,
         username: cleanedUsername,
         bio: bio.trim(),
+        ...(nextAvatarUrl !== undefined ? { avatar_url: nextAvatarUrl } : {}),
       });
+      setPendingAvatarFile(null);
+      setRemoveAvatarPending(false);
       updateLocalProfile(updated);
       showToast('Profile saved.', 'success');
     } catch (err: unknown) {
@@ -178,10 +185,16 @@ export const ProfilePane: React.FC = () => {
     }
   };
 
+  const displayedAvatarUrl = removeAvatarPending
+    ? null
+    : pendingAvatarPreview ?? profile.avatar_url;
+
   const hasChanges =
     fullName.trim() !== profile.full_name ||
     username !== profile.username ||
-    bio.trim() !== profile.bio;
+    bio.trim() !== profile.bio ||
+    Boolean(pendingAvatarFile) ||
+    removeAvatarPending;
 
   return (
     <div className="flex h-full flex-col bg-[var(--cf-surface)]">
@@ -199,12 +212,12 @@ export const ProfilePane: React.FC = () => {
           <div className="relative">
             <Avatar
               name={profile.full_name}
-              src={profile.avatar_url}
+              src={displayedAvatarUrl}
               size="xl"
             />
             <button
               type="button"
-              disabled={uploadingAvatar}
+              disabled={saving}
               onClick={() => fileInputRef.current?.click()}
               aria-label="Upload profile photo"
               className="absolute bottom-0 right-0 flex h-8 w-8 items-center justify-center rounded-full border border-[var(--cf-border)] bg-[var(--cf-accent)] text-[#F5F0E5] hover:bg-[var(--cf-accent-hover)] transition-colors disabled:opacity-50"
@@ -232,21 +245,17 @@ export const ProfilePane: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={uploadingAvatar}
+              disabled={saving}
               onClick={() => fileInputRef.current?.click()}
               className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors disabled:opacity-50"
             >
-              {uploadingAvatar
-                ? 'Uploading...'
-                : profile.avatar_url
-                  ? 'Change photo'
-                  : 'Upload photo'}
+              {displayedAvatarUrl ? 'Change photo' : 'Upload photo'}
             </button>
-            {profile.avatar_url && (
+            {displayedAvatarUrl && (
               <button
                 type="button"
-                disabled={uploadingAvatar}
-                onClick={() => void handleRemoveAvatar()}
+                disabled={saving}
+                onClick={handleRemoveAvatar}
                 aria-label="Remove profile photo"
                 className="inline-flex items-center gap-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--cf-danger)] hover:bg-[var(--cf-danger-bg)] transition-colors disabled:opacity-50"
               >

@@ -85,6 +85,16 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
     [conversations]
   );
 
+  const hasUnreadChats = useMemo(
+    () =>
+      conversations.some((conv) => {
+        const display = getConversationDisplay(conv, currentUserId, contactsMap);
+        const archived = display.myMembership?.is_archived ?? false;
+        return !archived && !display.isIncomingRequest && conv.unread_count > 0;
+      }),
+    [conversations, currentUserId, contactsMap]
+  );
+
   const incomingRequestCount = useMemo(
     () =>
       conversations.filter((conv) => {
@@ -194,24 +204,40 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
             <button
               type="button"
               onClick={() => setFilterMode('all')}
-              className={`flex-1 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 filterMode === 'all'
                   ? 'bg-[var(--cf-accent)] text-[#F5F0E5]'
                   : 'text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
               }`}
             >
-              All Chats
+              <span>All Chats</span>
+              {hasUnreadChats && (
+                <span
+                  aria-label="Unread messages"
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    filterMode === 'all' ? 'bg-[#F5F0E5]' : 'bg-[var(--cf-accent)]'
+                  }`}
+                />
+              )}
             </button>
             <button
               type="button"
               onClick={() => setFilterMode('unread')}
-              className={`flex-1 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 filterMode === 'unread'
                   ? 'bg-[var(--cf-accent)] text-[#F5F0E5]'
                   : 'text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
               }`}
             >
-              Unread
+              <span>Unread</span>
+              {hasUnreadChats && (
+                <span
+                  aria-label="Unread messages"
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    filterMode === 'unread' ? 'bg-[#F5F0E5]' : 'bg-[var(--cf-accent)]'
+                  }`}
+                />
+              )}
             </button>
             <button
               type="button"
