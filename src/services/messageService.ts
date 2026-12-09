@@ -3,7 +3,11 @@ import { storageService } from './storageService';
 import type { Attachment, Message, MessageType } from '../types/chat';
 
 export const messageService = {
-  async listMessages(conversationId: string, limit = 100): Promise<Message[]> {
+  async listMessages(
+    conversationId: string,
+    currentUserId?: string,
+    limit = 100
+  ): Promise<Message[]> {
     const supabase = getSupabaseClient();
     const { data, error } = await supabase
       .from('messages')
@@ -21,7 +25,23 @@ export const messageService = {
       .limit(limit);
 
     if (error) throw error;
-    const rawMessages = (data ?? []) as Message[];
+    let rawMessages = (data ?? []) as Message[];
+
+    // Filter out messages the current user chose "Delete for me" on
+    if (currentUserId && rawMessages.length > 0) {
+      const { data: hiddenRows, error: hiddenError } = await supabase
+        .from('message_deletions')
+        .select('message_id')
+        .eq('user_id', currentUserId)
+        .in(
+          'message_id',
+          rawMessages.map((m) => m.id)
+        );
+      if (!hiddenError && hiddenRows && hiddenRows.length > 0) {
+        const hiddenIds = new Set(hiddenRows.map((r) => r.message_id as string));
+        rawMessages = rawMessages.filter((m) => !hiddenIds.has(m.id));
+      }
+    }
 
     // Hydrate reply_to references from loaded messages and sign attachment URLs
     const byId = new Map(rawMessages.map((m) => [m.id, m]));
@@ -112,7 +132,7 @@ export const messageService = {
         file: params.file,
       });
 
-      const kind = params.file.type.startsWith('image/') ? 'image' : 'document';
+      const kind = uploaded.mimeType.startsWith('image/') ? 'image' : 'document';
       const { data: attRow, error: attError } = await supabase
         .from('attachments')
         .insert({
@@ -120,9 +140,9 @@ export const messageService = {
           conversation_id: params.conversationId,
           uploader_id: params.senderId,
           storage_path: uploaded.storagePath,
-          file_name: params.file.name,
-          file_size: params.file.size,
-          mime_type: params.file.type || 'application/octet-stream',
+          file_name: uploaded.fileName,
+          file_size: uploaded.fileSize,
+          mime_type: uploaded.mimeType,
           kind,
         })
         .select('*')
@@ -162,8 +182,35 @@ export const messageService = {
     return data as Message;
   },
 
-  async deleteMessage(messageId: string): Promise<Message> {
+  async deleteMessageForMe(messageId: string, userId: string): Promise<void> {
     const supabase = getSupabaseClient();
+    const { error } = await supabase
+      .from('message_deletions')
+      .upsert(
+        {
+          message_id: messageId,
+          user_id: userId,
+          deleted_at: new Date().toISOString(),
+        },
+        { onConflict: 'message_id,user_id' }
+      );
+    if (error) throw error;
+  },
+
+  async deleteMessageForEveryone(
+    messageId: string,
+    showDeletedNotice: boolean
+  ): Promise<{ mode: 'notice'; updated: Message } | { mode: 'silent' }> {
+    const supabase = getSupabaseClient();
+    if (!showDeletedNotice) {
+      const { error } = await supabase
+        .from('messages')
+        .delete()
+        .eq('id', messageId);
+      if (error) throw error;
+      return { mode: 'silent' };
+    }
+
     const { data, error } = await supabase
       .from('messages')
       .update({
@@ -175,7 +222,36 @@ export const messageService = {
       .single();
 
     if (error) throw error;
-    return data as Message;
+    return { mode: 'notice', updated: data as Message };
+  },
+
+  async markAllPendingDelivered(): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('mark_pending_messages_delivered');
+    if (error) {
+      const code = (error as { code?: string }).code;
+      if (code !== 'PGRST202' && code !== '42883') {
+        console.error('Failed to mark pending messages delivered:', error);
+      }
+    }
+  },
+
+  async markMessageDelivered(messageId: string, userId: string): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase
+      .from('message_receipts')
+      .upsert(
+        {
+          message_id: messageId,
+          user_id: userId,
+          delivered_at: new Date().toISOString(),
+          read_at: null,
+        },
+        { onConflict: 'message_id,user_id', ignoreDuplicates: true }
+      );
+    if (error) {
+      console.error('Failed to mark message delivered:', error);
+    }
   },
 
   async toggleReaction(messageId: string, userId: string, emoji: string, alreadyReacted: boolean) {

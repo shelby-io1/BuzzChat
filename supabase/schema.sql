@@ -30,12 +30,15 @@ create table if not exists public.user_settings (
   show_online_status boolean not null default true,
   show_read_receipts boolean not null default true,
   allow_search_by_name boolean not null default false,
+  show_deleted_notice boolean not null default true,
   enter_to_send boolean not null default true,
   updated_at timestamptz not null default now()
 );
 
 alter table public.user_settings
   add column if not exists allow_search_by_name boolean not null default false;
+alter table public.user_settings
+  add column if not exists show_deleted_notice boolean not null default true;
 
 -- 3. CONTACTS
 create table if not exists public.contacts (
@@ -143,6 +146,19 @@ create table if not exists public.attachments (
 
 create index if not exists idx_attachments_conv on public.attachments (conversation_id, created_at desc);
 create index if not exists idx_attachments_msg on public.attachments (message_id);
+
+-- 10. MESSAGE DELETIONS (Delete for me)
+create table if not exists public.message_deletions (
+  message_id uuid not null references public.messages(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  deleted_at timestamptz not null default now(),
+  primary key (message_id, user_id)
+);
+
+create index if not exists idx_message_deletions_user on public.message_deletions (user_id);
+
+-- Ensure Realtime DELETE events include conversation_id for filtered listeners
+alter table public.messages replica identity full;
 
 -- SECURITY DEFINER HELPERS (Prevent recursive RLS)
 create or replace function public.is_conversation_member(p_conversation_id uuid, p_user_id uuid)
@@ -495,6 +511,95 @@ create trigger on_message_sync_conversation
   after insert or update of content, deleted_at on public.messages
   for each row execute procedure public.sync_conversation_last_message();
 
+-- RE-SYNC CONVERSATION PREVIEW AFTER SILENT HARD DELETE
+create or replace function public.resync_conversation_after_message_delete()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_latest record;
+  v_preview text;
+begin
+  select m.content, m.message_type, m.deleted_at, m.created_at
+  into v_latest
+  from public.messages m
+  where m.conversation_id = old.conversation_id
+  order by m.created_at desc
+  limit 1;
+
+  if v_latest is null then
+    update public.conversations
+    set last_message_preview = null,
+        updated_at = now()
+    where id = old.conversation_id;
+  else
+    if v_latest.deleted_at is not null then
+      v_preview := 'Message deleted';
+    elsif v_latest.message_type = 'image' then
+      v_preview := coalesce(nullif(trim(v_latest.content), ''), 'Shared an image');
+    elsif v_latest.message_type = 'document' then
+      v_preview := coalesce(nullif(trim(v_latest.content), ''), 'Shared a document');
+    else
+      v_preview := left(v_latest.content, 120);
+    end if;
+
+    update public.conversations
+    set last_message_at = v_latest.created_at,
+        last_message_preview = v_preview,
+        updated_at = now()
+    where id = old.conversation_id;
+  end if;
+
+  return old;
+end;
+$$;
+
+drop trigger if exists on_message_delete_resync_conversation on public.messages;
+create trigger on_message_delete_resync_conversation
+  after delete on public.messages
+  for each row execute procedure public.resync_conversation_after_message_delete();
+
+-- MARK ALL UNDELIVERED ACCEPTED CONVERSATION MESSAGES AS DELIVERED FOR CALLER
+create or replace function public.mark_pending_messages_delivered()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_caller uuid := auth.uid();
+  v_inserted integer := 0;
+begin
+  if v_caller is null then
+    return 0;
+  end if;
+
+  insert into public.message_receipts (message_id, user_id, delivered_at, read_at)
+  select m.id, v_caller, now(), null
+  from public.messages m
+  join public.conversation_members cm
+    on cm.conversation_id = m.conversation_id
+   and cm.user_id = v_caller
+  join public.conversations c
+    on c.id = m.conversation_id
+  where m.sender_id <> v_caller
+    and m.deleted_at is null
+    and c.request_status = 'accepted'
+    and not exists (
+      select 1
+      from public.message_receipts r
+      where r.message_id = m.id
+        and r.user_id = v_caller
+    )
+  on conflict (message_id, user_id) do nothing;
+
+  get diagnostics v_inserted = row_count;
+  return v_inserted;
+end;
+$$;
+
 -- ENABLE ROW LEVEL SECURITY
 alter table public.profiles enable row level security;
 alter table public.user_settings enable row level security;
@@ -505,6 +610,7 @@ alter table public.messages enable row level security;
 alter table public.message_receipts enable row level security;
 alter table public.message_reactions enable row level security;
 alter table public.attachments enable row level security;
+alter table public.message_deletions enable row level security;
 
 -- PROFILES POLICIES
 drop policy if exists "profiles_select_authenticated" on public.profiles;
@@ -683,6 +789,41 @@ create policy "messages_update_sender"
     and public.is_conversation_member(conversation_id, auth.uid())
   )
   with check (sender_id = auth.uid());
+
+drop policy if exists "messages_delete_sender" on public.messages;
+create policy "messages_delete_sender"
+  on public.messages for delete
+  to authenticated
+  using (
+    sender_id = auth.uid()
+    and public.is_conversation_member(conversation_id, auth.uid())
+  );
+
+-- MESSAGE DELETIONS POLICIES (Delete for me)
+drop policy if exists "message_deletions_select_own" on public.message_deletions;
+create policy "message_deletions_select_own"
+  on public.message_deletions for select
+  to authenticated
+  using (user_id = auth.uid());
+
+drop policy if exists "message_deletions_insert_own" on public.message_deletions;
+create policy "message_deletions_insert_own"
+  on public.message_deletions for insert
+  to authenticated
+  with check (
+    user_id = auth.uid()
+    and exists (
+      select 1 from public.messages m
+      where m.id = message_id
+        and public.is_conversation_member(m.conversation_id, auth.uid())
+    )
+  );
+
+drop policy if exists "message_deletions_delete_own" on public.message_deletions;
+create policy "message_deletions_delete_own"
+  on public.message_deletions for delete
+  to authenticated
+  using (user_id = auth.uid());
 
 -- MESSAGE RECEIPTS POLICIES
 drop policy if exists "receipts_select_member" on public.message_receipts;
@@ -944,6 +1085,7 @@ grant execute on function public.create_group_conversation(text, text, uuid[]) t
 grant execute on function public.can_send_message_in_conversation(uuid, uuid, text) to authenticated;
 grant execute on function public.accept_conversation_request(uuid) to authenticated;
 grant execute on function public.decline_conversation_request(uuid) to authenticated;
+grant execute on function public.mark_pending_messages_delivered() to authenticated;
 grant execute on function public.is_username_available(text) to anon, authenticated;
 grant execute on function public.search_directory_users(text) to authenticated;
 

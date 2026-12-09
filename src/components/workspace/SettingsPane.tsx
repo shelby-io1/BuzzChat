@@ -35,6 +35,7 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({ onSignOutRequest }) 
       | 'show_online_status'
       | 'show_read_receipts'
       | 'allow_search_by_name'
+      | 'show_deleted_notice'
       | 'enter_to_send',
     value: boolean
   ) => {
@@ -171,6 +172,12 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({ onSignOutRequest }) 
             description="Let others find you by your name; otherwise your full @username is required"
             checked={settings?.allow_search_by_name ?? false}
             onChange={(v) => handleToggle('allow_search_by_name', v)}
+          />
+          <ToggleRow
+            label="Show deleted message notice"
+            description='Show "This message was deleted" when you delete for everyone. Turn off to remove it silently without notifying others.'
+            checked={settings?.show_deleted_notice ?? true}
+            onChange={(v) => handleToggle('show_deleted_notice', v)}
           />
         </section>
 

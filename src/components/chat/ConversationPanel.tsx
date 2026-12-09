@@ -15,7 +15,6 @@ import {
   X,
 } from 'lucide-react';
 import { Avatar } from '../ui/Avatar';
-import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { EmptyState } from '../ui/EmptyState';
 import { MessageBubble } from './MessageBubble';
 import { MessageComposer } from './MessageComposer';
@@ -33,6 +32,7 @@ interface ConversationPanelProps {
   typingNames: string[];
   enterToSend: boolean;
   showReadReceipts: boolean;
+  showDeletedNotice: boolean;
   infoOpen: boolean;
   jumpTargetMessageId: string | null;
   onClearJumpTarget: () => void;
@@ -46,7 +46,8 @@ interface ConversationPanelProps {
     replyToId: string | null;
   }) => Promise<void>;
   onEditMessage: (messageId: string, content: string) => Promise<void>;
-  onDeleteMessage: (messageId: string) => Promise<void>;
+  onDeleteMessageForMe: (messageId: string) => Promise<void>;
+  onDeleteMessageForEveryone: (messageId: string) => Promise<void>;
   onToggleReaction: (messageId: string, emoji: string, alreadyReacted: boolean) => void;
   onOpenAttachment: (attachment: Attachment, message: Message) => void;
   onAcceptRequest: () => Promise<void>;
@@ -63,6 +64,7 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   typingNames,
   enterToSend,
   showReadReceipts,
+  showDeletedNotice,
   infoOpen,
   jumpTargetMessageId,
   onClearJumpTarget,
@@ -72,7 +74,8 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   onTyping,
   onSendMessage,
   onEditMessage,
-  onDeleteMessage,
+  onDeleteMessageForMe,
+  onDeleteMessageForEveryone,
   onToggleReaction,
   onOpenAttachment,
   onAcceptRequest,
@@ -80,7 +83,7 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
 }) => {
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
   const [messageToDelete, setMessageToDelete] = useState<Message | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [deletingMode, setDeletingMode] = useState<'me' | 'everyone' | null>(null);
   const [sending, setSending] = useState(false);
   const [requestBusy, setRequestBusy] = useState<'accept' | 'decline' | null>(null);
 
@@ -221,14 +224,18 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
     }
   };
 
-  const handleConfirmDelete = async () => {
+  const handleConfirmDelete = async (mode: 'me' | 'everyone') => {
     if (!messageToDelete) return;
-    setDeleting(true);
+    setDeletingMode(mode);
     try {
-      await onDeleteMessage(messageToDelete.id);
+      if (mode === 'everyone') {
+        await onDeleteMessageForEveryone(messageToDelete.id);
+      } else {
+        await onDeleteMessageForMe(messageToDelete.id);
+      }
       setMessageToDelete(null);
     } finally {
-      setDeleting(false);
+      setDeletingMode(null);
     }
   };
 
@@ -536,16 +543,67 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
         </>
       )}
 
-      <ConfirmDialog
-        open={Boolean(messageToDelete)}
-        title="Delete message"
-        description="Are you sure you want to delete this message for everyone in the conversation?"
-        confirmLabel="Delete Message"
-        destructive
-        loading={deleting}
-        onConfirm={handleConfirmDelete}
-        onCancel={() => setMessageToDelete(null)}
-      />
+      {messageToDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-message-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+          onClick={() => {
+            if (!deletingMode) setMessageToDelete(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-5 text-[var(--cf-ink)] shadow-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3
+              id="delete-message-dialog-title"
+              className="font-serif-editorial text-lg font-semibold"
+            >
+              Delete message
+            </h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-[var(--cf-muted)]">
+              {messageToDelete.sender_id === currentUserId && !messageToDelete.deleted_at
+                ? showDeletedNotice
+                  ? 'Choose whether to remove this message only for you, or for everyone (others will see "This message was deleted" — configurable in Settings → Privacy).'
+                  : 'Choose whether to remove this message only for you, or silently for everyone without showing a deleted notice (configurable in Settings → Privacy).'
+                : 'Remove this message from your chat view? Other participants will still see it.'}
+            </p>
+
+            <div className="mt-4 flex flex-col gap-2">
+              {messageToDelete.sender_id === currentUserId && !messageToDelete.deleted_at && (
+                <button
+                  type="button"
+                  disabled={deletingMode !== null}
+                  onClick={() => void handleConfirmDelete('everyone')}
+                  className="w-full rounded-lg bg-[var(--cf-danger)] px-4 py-2 text-xs font-semibold text-[#F5F0E5] hover:opacity-90 transition-opacity disabled:opacity-50"
+                >
+                  {deletingMode === 'everyone'
+                    ? 'Deleting for everyone...'
+                    : 'Delete for everyone'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={deletingMode !== null}
+                onClick={() => void handleConfirmDelete('me')}
+                className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 py-2 text-xs font-semibold text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors disabled:opacity-50"
+              >
+                {deletingMode === 'me' ? 'Deleting for you...' : 'Delete for me'}
+              </button>
+              <button
+                type="button"
+                disabled={deletingMode !== null}
+                onClick={() => setMessageToDelete(null)}
+                className="w-full rounded-lg px-4 py-1.5 text-xs font-medium text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)] transition-colors disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -14,6 +14,76 @@ function resolveImageMime(file: File): string | null {
   return `image/${ext}`;
 }
 
+function loadImageElement(file: File): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url);
+      reject(err);
+    };
+    img.src = url;
+  });
+}
+
+async function downsizeImageFile(
+  file: File,
+  options: { maxDimension: number; quality: number }
+): Promise<File> {
+  const mime = resolveImageMime(file);
+  if (!mime || mime === 'image/gif' || typeof document === 'undefined') {
+    return file;
+  }
+
+  try {
+    const img = await loadImageElement(file);
+    const { naturalWidth: width, naturalHeight: height } = img;
+    if (!width || !height) return file;
+
+    const longest = Math.max(width, height);
+    const scale = longest > options.maxDimension ? options.maxDimension / longest : 1;
+    const targetW = Math.max(1, Math.round(width * scale));
+    const targetH = Math.max(1, Math.round(height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    // Prefer WebP for transparent/PNG images and JPEG for photos
+    const outputMime =
+      mime === 'image/png' || mime === 'image/webp' ? 'image/webp' : 'image/jpeg';
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, outputMime, options.quality)
+    );
+
+    if (!blob) return file;
+    // Keep original if dimensions didn't shrink and compressed output isn't smaller
+    if (scale === 1 && blob.size >= file.size) {
+      return file;
+    }
+
+    const finalMime = blob.type || outputMime;
+    const nextExt = finalMime === 'image/webp' ? 'webp' : 'jpg';
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
+    return new File([blob], `${baseName}.${nextExt}`, {
+      type: finalMime,
+      lastModified: Date.now(),
+    });
+  } catch {
+    return file;
+  }
+}
+
 export const storageService = {
   validateFile(file: File, imagesOnly = false) {
     if (file.size > MAX_FILE_SIZE_BYTES) {
@@ -26,14 +96,18 @@ export const storageService = {
 
   async uploadAvatar(userIdOrGroupId: string, file: File): Promise<string> {
     this.validateFile(file, true);
+    const processed = await downsizeImageFile(file, {
+      maxDimension: 512,
+      quality: 0.82,
+    });
     const supabase = getSupabaseClient();
-    const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
-    const contentType = resolveImageMime(file) ?? 'image/jpeg';
+    const ext = processed.name.split('.').pop()?.toLowerCase() || 'jpg';
+    const contentType = resolveImageMime(processed) ?? 'image/jpeg';
     const path = `${userIdOrGroupId}/${Date.now()}.${ext}`;
 
     const { error } = await supabase.storage
       .from('avatars')
-      .upload(path, file, { upsert: true, contentType });
+      .upload(path, processed, { upsert: true, contentType });
 
     if (error) throw error;
 
@@ -45,23 +119,44 @@ export const storageService = {
     conversationId: string;
     messageId: string;
     file: File;
-  }): Promise<{ storagePath: string; signedUrl: string }> {
+  }): Promise<{
+    storagePath: string;
+    signedUrl: string;
+    fileName: string;
+    fileSize: number;
+    mimeType: string;
+  }> {
     this.validateFile(params.file, false);
+    const isImage = Boolean(resolveImageMime(params.file));
+    const processed = isImage
+      ? await downsizeImageFile(params.file, {
+          maxDimension: 1280,
+          quality: 0.8,
+        })
+      : params.file;
+
     const supabase = getSupabaseClient();
-    const safeName = params.file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const safeName = processed.name.replace(/[^a-zA-Z0-9._-]/g, '_');
     const storagePath = `${params.conversationId}/${params.messageId}_${safeName}`;
+    const mimeType = processed.type || 'application/octet-stream';
 
     const { error } = await supabase.storage
       .from('chat-attachments')
-      .upload(storagePath, params.file, {
+      .upload(storagePath, processed, {
         upsert: false,
-        contentType: params.file.type || 'application/octet-stream',
+        contentType: mimeType,
       });
 
     if (error) throw error;
 
     const signedUrl = await this.getAttachmentSignedUrl(storagePath);
-    return { storagePath, signedUrl };
+    return {
+      storagePath,
+      signedUrl,
+      fileName: processed.name,
+      fileSize: processed.size,
+      mimeType,
+    };
   },
 
   async getAttachmentSignedUrl(storagePath: string): Promise<string> {

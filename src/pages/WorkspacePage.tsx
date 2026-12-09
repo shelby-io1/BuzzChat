@@ -189,6 +189,12 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     void loadContacts();
   }, [loadConversations, loadContacts]);
 
+  // Mark all undelivered incoming messages as delivered when online
+  useEffect(() => {
+    if (!currentUserId || isOffline) return;
+    void messageService.markAllPendingDelivered();
+  }, [currentUserId, isOffline]);
+
   useEffect(() => {
     const timers = typingTimeoutsRef.current;
     return () => {
@@ -264,6 +270,14 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             const conv = conversationsRef.current.find(
               (c) => c.id === newMsg.conversation_id
             );
+            const isPendingRequest =
+              conv?.type === 'direct' && conv.request_status === 'pending';
+
+            // Mark delivered immediately since this user is online in BuzzChat
+            if (!isPendingRequest) {
+              void messageService.markMessageDelivered(newMsg.id, currentUserId);
+            }
+
             const isMuted =
               conv?.members.find((m) => m.user_id === currentUserId)?.is_muted ?? false;
 
@@ -310,7 +324,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     setLoadingMessages(true);
     try {
       const [msgs, atts] = await Promise.all([
-        messageService.listMessages(activeConversationId),
+        messageService.listMessages(activeConversationId, currentUserId),
         messageService.listConversationAttachments(activeConversationId),
       ]);
       setMessages(msgs);
@@ -445,6 +459,31 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   }
                 : m
             )
+          );
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'messages',
+          filter: `conversation_id=eq.${activeConversationId}`,
+        },
+        (payload) => {
+          const deleted = payload.old as Partial<Message>;
+          if (!deleted?.id) return;
+          setMessages((prev) =>
+            prev
+              .filter((m) => m.id !== deleted.id)
+              .map((m) =>
+                m.reply_to_id === deleted.id
+                  ? { ...m, reply_to_id: null, reply_to: null }
+                  : m
+              )
+          );
+          setDrawerAttachments((prev) =>
+            prev.filter((att) => att.message_id !== deleted.id)
           );
         }
       )
@@ -719,17 +758,51 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     }
   };
 
-  const handleDeleteMessage = async (messageId: string) => {
+  const handleDeleteMessageForMe = async (messageId: string) => {
     try {
-      const updated = await messageService.deleteMessage(messageId);
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === messageId
-            ? { ...m, content: '', deleted_at: updated.deleted_at }
-            : m
-        )
+      await messageService.deleteMessageForMe(messageId, currentUserId);
+      setMessages((prev) => prev.filter((m) => m.id !== messageId));
+      showToast('Message removed for you.', 'info');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not delete message.',
+        'error'
       );
-      showToast('Message deleted.', 'info');
+    }
+  };
+
+  const handleDeleteMessageForEveryone = async (messageId: string) => {
+    try {
+      const showNotice = settings?.show_deleted_notice ?? true;
+      const result = await messageService.deleteMessageForEveryone(
+        messageId,
+        showNotice
+      );
+      if (result.mode === 'silent') {
+        setMessages((prev) =>
+          prev
+            .filter((m) => m.id !== messageId)
+            .map((m) =>
+              m.reply_to_id === messageId
+                ? { ...m, reply_to_id: null, reply_to: null }
+                : m
+            )
+        );
+        setDrawerAttachments((prev) =>
+          prev.filter((att) => att.message_id !== messageId)
+        );
+        void loadConversations();
+        showToast('Message silently deleted for everyone.', 'info');
+      } else {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId
+              ? { ...m, content: '', deleted_at: result.updated.deleted_at }
+              : m
+          )
+        );
+        showToast('Message deleted for everyone.', 'info');
+      }
     } catch (err: unknown) {
       showToast(
         err instanceof Error ? err.message : 'Could not delete message.',
@@ -1026,6 +1099,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               typingNames={activeTypingNames}
               enterToSend={settings?.enter_to_send ?? true}
               showReadReceipts={settings?.show_read_receipts ?? true}
+              showDeletedNotice={settings?.show_deleted_notice ?? true}
               infoOpen={infoOpen}
               jumpTargetMessageId={jumpTargetMessageId}
               onClearJumpTarget={() => setJumpTargetMessageId(null)}
@@ -1040,7 +1114,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               onTyping={handleTyping}
               onSendMessage={handleSendMessage}
               onEditMessage={handleEditMessage}
-              onDeleteMessage={handleDeleteMessage}
+              onDeleteMessageForMe={handleDeleteMessageForMe}
+              onDeleteMessageForEveryone={handleDeleteMessageForEveryone}
               onToggleReaction={handleToggleReaction}
               onOpenAttachment={(attachment, msg) =>
                 setLightboxState({

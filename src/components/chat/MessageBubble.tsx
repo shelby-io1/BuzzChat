@@ -224,7 +224,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                           alt={att.file_name}
                           loading="lazy"
                           referrerPolicy="no-referrer"
-                          className="max-h-64 w-auto max-w-full object-cover"
+                          className="max-h-48 max-w-[220px] sm:max-w-[250px] w-auto object-cover"
                         />
                       </button>
                     ) : (
@@ -289,66 +289,74 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               <span className="text-[#D9766C] font-medium">Failed</span>
             )}
             {receiptState === 'sent' && (
-              <Check aria-label="Sent" className="h-3.5 w-3.5 opacity-80" />
+              <span title="Sent (not delivered yet)" className="inline-flex">
+                <Check aria-label="Sent" className="h-3.5 w-3.5 text-[#E9E2D0]/70" />
+              </span>
             )}
             {receiptState === 'delivered' && (
-              <CheckCheck aria-label="Delivered" className="h-3.5 w-3.5 opacity-80" />
+              <span title="Delivered" className="inline-flex">
+                <CheckCheck aria-label="Delivered" className="h-3.5 w-3.5 text-[#E9E2D0]/85" />
+              </span>
             )}
             {receiptState === 'read' && (
-              <CheckCheck
-                aria-label="Read"
-                className="h-3.5 w-3.5 text-[#A7C496]"
-              />
+              <span title="Seen" className="inline-flex">
+                <CheckCheck
+                  aria-label="Seen"
+                  className="h-3.5 w-3.5 text-[#38BDF8]"
+                />
+              </span>
             )}
           </div>
         </div>
 
         {/* Hover / Touch Actions Bar */}
-        {!isDeleted && !editing && !message.optimistic_status && (
+        {!editing && !message.optimistic_status && (
           <div className="relative flex shrink-0 items-center gap-0.5 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+            {!isDeleted && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowReactionPicker((prev) => !prev)}
+                  aria-label="Add reaction"
+                  title="React"
+                  className="rounded-md p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+                >
+                  <SmilePlus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onReply(message)}
+                  aria-label="Reply to message"
+                  title="Reply"
+                  className="rounded-md p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+                >
+                  <Reply className="h-3.5 w-3.5" />
+                </button>
+                {isOwn && message.message_type === 'text' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditDraft(message.content);
+                      setEditing(true);
+                    }}
+                    aria-label="Edit message"
+                    title="Edit"
+                    className="rounded-md p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </>
+            )}
             <button
               type="button"
-              onClick={() => setShowReactionPicker((prev) => !prev)}
-              aria-label="Add reaction"
-              title="React"
-              className="rounded-md p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+              onClick={() => onRequestDelete(message)}
+              aria-label="Delete message"
+              title="Delete"
+              className="rounded-md p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-danger-bg)] hover:text-[var(--cf-danger)]"
             >
-              <SmilePlus className="h-3.5 w-3.5" />
+              <Trash2 className="h-3.5 w-3.5" />
             </button>
-            <button
-              type="button"
-              onClick={() => onReply(message)}
-              aria-label="Reply to message"
-              title="Reply"
-              className="rounded-md p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
-            >
-              <Reply className="h-3.5 w-3.5" />
-            </button>
-            {isOwn && message.message_type === 'text' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditDraft(message.content);
-                  setEditing(true);
-                }}
-                aria-label="Edit message"
-                title="Edit"
-                className="rounded-md p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-              </button>
-            )}
-            {isOwn && (
-              <button
-                type="button"
-                onClick={() => onRequestDelete(message)}
-                aria-label="Delete message"
-                title="Delete"
-                className="rounded-md p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-danger-bg)] hover:text-[var(--cf-danger)]"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            )}
 
             {showReactionPicker && (
               <div

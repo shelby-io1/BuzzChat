@@ -24,6 +24,7 @@ export interface UserSettings {
   show_online_status: boolean;
   show_read_receipts: boolean;
   allow_search_by_name: boolean;
+  show_deleted_notice: boolean;
   enter_to_send: boolean;
   updated_at: string;
 }
