@@ -15,11 +15,13 @@ import { ProfilePane } from '../components/workspace/ProfilePane';
 import { SettingsPane } from '../components/workspace/SettingsPane';
 import { ConversationPanel } from '../components/chat/ConversationPanel';
 import { InfoDrawer } from '../components/chat/InfoDrawer';
+import { CallModal } from '../components/modals/CallModal';
 import { MediaLightbox } from '../components/modals/MediaLightbox';
 import { NewChatModal } from '../components/modals/NewChatModal';
 import { NewGroupModal } from '../components/modals/NewGroupModal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { BuzzChatMark } from '../components/ui/BuzzChatLogo';
+import { useWebRTCCall } from '../hooks/useWebRTCCall';
 import { getConversationDisplay } from '../utils/conversationHelpers';
 import type {
   Attachment,
@@ -86,6 +88,27 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     useState<Conversation | null>(null);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [deletingConv, setDeletingConv] = useState(false);
+
+  const {
+    callSession,
+    localStream,
+    remoteStream,
+    isMuted: callMuted,
+    isCameraOff: callCameraOff,
+    peerMuted,
+    peerCameraOff,
+    formattedDuration: callDuration,
+    startCall,
+    acceptIncomingCall,
+    declineIncomingCall,
+    endCall,
+    toggleMute: toggleCallMute,
+    toggleCamera: toggleCallCamera,
+  } = useWebRTCCall({
+    currentUserId,
+    currentProfile: profile,
+    onNotify: showToast,
+  });
 
   const activeConversationId = routeConversationId ?? null;
   const activeConversation = useMemo(
@@ -273,6 +296,24 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             newMsg.sender_id !== currentUserId &&
             newMsg.conversation_id !== activeConversationId
           ) {
+            // Immediately reflect unread count so All Chats / Unread dots light up without waiting
+            setConversations((prev) =>
+              prev.map((c) =>
+                c.id === newMsg.conversation_id
+                  ? {
+                      ...c,
+                      unread_count: c.unread_count + 1,
+                      last_message_at: newMsg.created_at,
+                      last_message_preview:
+                        newMsg.content ||
+                        (newMsg.message_type === 'image'
+                          ? 'Shared an image'
+                          : 'Shared a document'),
+                    }
+                  : c
+              )
+            );
+
             const conv = conversationsRef.current.find(
               (c) => c.id === newMsg.conversation_id
             );
@@ -1190,6 +1231,21 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               }
               onAcceptRequest={handleAcceptRequest}
               onDeclineRequest={handleDeclineRequest}
+              inCall={Boolean(callSession)}
+              onStartCall={(callType) => {
+                const peerProfile = activeDisplay?.otherProfile;
+                if (!peerProfile) return;
+                void startCall({
+                  conversationId: activeConversation.id,
+                  callType,
+                  peer: {
+                    id: peerProfile.id,
+                    full_name: peerProfile.full_name,
+                    username: peerProfile.username,
+                    avatar_url: peerProfile.avatar_url,
+                  },
+                });
+              }}
             />
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
@@ -1253,6 +1309,22 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       </div>
 
       {/* Modals */}
+      <CallModal
+        session={callSession}
+        localStream={localStream}
+        remoteStream={remoteStream}
+        isMuted={callMuted}
+        isCameraOff={callCameraOff}
+        peerMuted={peerMuted}
+        peerCameraOff={peerCameraOff}
+        formattedDuration={callDuration}
+        onAccept={acceptIncomingCall}
+        onDecline={declineIncomingCall}
+        onEnd={endCall}
+        onToggleMute={toggleCallMute}
+        onToggleCamera={toggleCallCamera}
+      />
+
       <MediaLightbox
         attachment={lightboxState?.attachment ?? null}
         senderName={lightboxState?.senderName}

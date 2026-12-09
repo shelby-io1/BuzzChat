@@ -215,7 +215,9 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                 <span
                   aria-label="Unread messages"
                   className={`h-2 w-2 shrink-0 rounded-full ${
-                    filterMode === 'all' ? 'bg-[#F5F0E5]' : 'bg-[var(--cf-accent)]'
+                    filterMode === 'all'
+                      ? 'bg-[#86EFAC] ring-2 ring-[#F5F0E5]/30'
+                      : 'bg-[#22C55E]'
                   }`}
                 />
               )}
@@ -234,7 +236,9 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                 <span
                   aria-label="Unread messages"
                   className={`h-2 w-2 shrink-0 rounded-full ${
-                    filterMode === 'unread' ? 'bg-[#F5F0E5]' : 'bg-[var(--cf-accent)]'
+                    filterMode === 'unread'
+                      ? 'bg-[#86EFAC] ring-2 ring-[#F5F0E5]/30'
+                      : 'bg-[#22C55E]'
                   }`}
                 />
               )}
