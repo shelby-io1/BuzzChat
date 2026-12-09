@@ -4,6 +4,7 @@ import {
   ArchiveRestore,
   Bell,
   BellOff,
+  Inbox,
   MessageSquarePlus,
   MoreVertical,
   Pin,
@@ -62,7 +63,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
   onToggleMute,
   onRequestDeleteConversation,
 }) => {
-  const [filterMode, setFilterMode] = useState<'all' | 'unread'>('all');
+  const [filterMode, setFilterMode] = useState<'all' | 'unread' | 'requests'>('all');
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -84,6 +85,16 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
     [conversations]
   );
 
+  const incomingRequestCount = useMemo(
+    () =>
+      conversations.filter((conv) => {
+        const display = getConversationDisplay(conv, currentUserId, contactsMap);
+        const archived = display.myMembership?.is_archived ?? false;
+        return !archived && display.isIncomingRequest;
+      }).length,
+    [conversations, currentUserId, contactsMap]
+  );
+
   const filteredConversations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const isArchivedMode = mode === 'archived';
@@ -93,7 +104,17 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
         const display = getConversationDisplay(conv, currentUserId, contactsMap);
         const archived = display.myMembership?.is_archived ?? false;
         if (archived !== isArchivedMode) return false;
-        if (filterMode === 'unread' && conv.unread_count === 0) return false;
+
+        if (!isArchivedMode) {
+          if (filterMode === 'requests') {
+            if (!display.isIncomingRequest) return false;
+          } else {
+            // Keep incoming pending requests separated in the Requests tab (Instagram-style)
+            if (display.isIncomingRequest) return false;
+            if (filterMode === 'unread' && conv.unread_count === 0) return false;
+          }
+        }
+
         if (!q) return true;
 
         const titleMatch = display.title.toLowerCase().includes(q);
@@ -173,7 +194,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
             <button
               type="button"
               onClick={() => setFilterMode('all')}
-              className={`flex-1 whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+              className={`flex-1 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 filterMode === 'all'
                   ? 'bg-[var(--cf-accent)] text-[#F5F0E5]'
                   : 'text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
@@ -184,13 +205,35 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
             <button
               type="button"
               onClick={() => setFilterMode('unread')}
-              className={`flex-1 whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+              className={`flex-1 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                 filterMode === 'unread'
                   ? 'bg-[var(--cf-accent)] text-[#F5F0E5]'
                   : 'text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
               }`}
             >
               Unread
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode('requests')}
+              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                filterMode === 'requests'
+                  ? 'bg-[var(--cf-accent)] text-[#F5F0E5]'
+                  : 'text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
+              }`}
+            >
+              <span>Requests</span>
+              {incomingRequestCount > 0 && (
+                <span
+                  className={`tabular-nums flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold ${
+                    filterMode === 'requests'
+                      ? 'bg-[#F5F0E5] text-[var(--cf-accent)]'
+                      : 'bg-[var(--cf-accent)] text-[#F5F0E5]'
+                  }`}
+                >
+                  {incomingRequestCount > 99 ? '99+' : incomingRequestCount}
+                </span>
+              )}
             </button>
           </div>
         )}
@@ -215,20 +258,30 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
           </div>
         ) : filteredConversations.length === 0 && !searchQuery.trim() ? (
           <EmptyState
-            icon={mode === 'archived' ? Archive : MessageSquarePlus}
+            icon={
+              mode === 'archived'
+                ? Archive
+                : filterMode === 'requests'
+                  ? Inbox
+                  : MessageSquarePlus
+            }
             title={
               mode === 'archived'
                 ? 'No archived threads'
-                : filterMode === 'unread'
-                  ? 'All caught up'
-                  : 'No conversations yet'
+                : filterMode === 'requests'
+                  ? 'No message requests'
+                  : filterMode === 'unread'
+                    ? 'All caught up'
+                    : 'No conversations yet'
             }
             description={
               mode === 'archived'
                 ? 'Archived conversations appear here while staying out of your main inbox.'
-                : filterMode === 'unread'
-                  ? 'You have no unread messages in your active conversations.'
-                  : 'Start a direct conversation with a contact or create a group space.'
+                : filterMode === 'requests'
+                  ? 'When someone new wants to message you, their request will appear here until you accept.'
+                  : filterMode === 'unread'
+                    ? 'You have no unread messages in your active conversations.'
+                    : 'Start a direct conversation with a contact or create a group space.'
             }
             actionLabel={mode === 'chats' && filterMode === 'all' ? 'Start a Chat' : undefined}
             onAction={mode === 'chats' && filterMode === 'all' ? onNewChat : undefined}
@@ -296,6 +349,16 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                         </p>
 
                         <div className="flex shrink-0 items-center gap-1.5">
+                          {display.isOutgoingRequest && (
+                            <span className="rounded-full border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cf-muted)]">
+                              Pending
+                            </span>
+                          )}
+                          {display.isIncomingRequest && (
+                            <span className="rounded-full bg-[var(--cf-accent)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--cf-accent)]">
+                              Request
+                            </span>
+                          )}
                           {isPinned && (
                             <Pin
                               aria-label="Pinned"
@@ -308,7 +371,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                               className="h-3 w-3 text-[var(--cf-muted)]"
                             />
                           )}
-                          {conv.unread_count > 0 && (
+                          {!display.isIncomingRequest && conv.unread_count > 0 && (
                             <span className="tabular-nums flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--cf-accent)] px-1.5 text-[11px] font-semibold text-[#F5F0E5]">
                               {conv.unread_count > 99 ? '99+' : conv.unread_count}
                             </span>

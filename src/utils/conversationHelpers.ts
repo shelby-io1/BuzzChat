@@ -9,6 +9,9 @@ export interface ConversationDisplayInfo {
   myMembership: ConversationMember | null;
   isGroup: boolean;
   isAdmin: boolean;
+  isPendingRequest: boolean;
+  isIncomingRequest: boolean;
+  isOutgoingRequest: boolean;
 }
 
 export function getConversationDisplay(
@@ -31,6 +34,9 @@ export function getConversationDisplay(
       myMembership,
       isGroup: true,
       isAdmin: myMembership?.role === 'admin',
+      isPendingRequest: false,
+      isIncomingRequest: false,
+      isOutgoingRequest: false,
     };
   }
 
@@ -38,6 +44,12 @@ export function getConversationDisplay(
     conversation.members.find((m) => m.user_id !== currentUserId) ?? myMembership;
   const otherProfile = otherMember?.profile ?? null;
   const savedContact = otherProfile ? contactsMap.get(otherProfile.id) : undefined;
+
+  const isPendingRequest = conversation.request_status === 'pending';
+  const isOutgoingRequest =
+    isPendingRequest && conversation.requested_by === currentUserId;
+  const isIncomingRequest =
+    isPendingRequest && conversation.requested_by !== currentUserId;
 
   const displayTitle =
     savedContact?.nickname?.trim() ||
@@ -54,5 +66,8 @@ export function getConversationDisplay(
     myMembership,
     isGroup: false,
     isAdmin: false,
+    isPendingRequest,
+    isIncomingRequest,
+    isOutgoingRequest,
   };
 }

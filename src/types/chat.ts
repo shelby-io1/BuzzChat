@@ -1,4 +1,5 @@
 export type ConversationType = 'direct' | 'group';
+export type RequestStatus = 'pending' | 'accepted';
 export type MemberRole = 'admin' | 'member';
 export type MessageType = 'text' | 'image' | 'document';
 export type ThemePreference = 'light' | 'dark' | 'system';
@@ -102,6 +103,8 @@ export interface Conversation {
   description: string;
   avatar_url: string | null;
   created_by: string;
+  request_status: RequestStatus;
+  requested_by: string | null;
   last_message_at: string;
   last_message_preview: string | null;
   created_at: string;

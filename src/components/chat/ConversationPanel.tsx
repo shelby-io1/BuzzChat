@@ -4,8 +4,11 @@ import {
   ArrowLeft,
   Bell,
   BellOff,
+  Check,
   ChevronDown,
   ChevronUp,
+  Clock,
+  Inbox,
   Info,
   MessageSquare,
   Search,
@@ -46,6 +49,8 @@ interface ConversationPanelProps {
   onDeleteMessage: (messageId: string) => Promise<void>;
   onToggleReaction: (messageId: string, emoji: string, alreadyReacted: boolean) => void;
   onOpenAttachment: (attachment: Attachment, message: Message) => void;
+  onAcceptRequest: () => Promise<void>;
+  onDeclineRequest: () => Promise<void>;
 }
 
 export const ConversationPanel: React.FC<ConversationPanelProps> = ({
@@ -70,11 +75,14 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   onDeleteMessage,
   onToggleReaction,
   onOpenAttachment,
+  onAcceptRequest,
+  onDeclineRequest,
 }) => {
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
   const [messageToDelete, setMessageToDelete] = useState<Message | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [sending, setSending] = useState(false);
+  const [requestBusy, setRequestBusy] = useState<'accept' | 'decline' | null>(null);
 
   const [inChatSearchOpen, setInChatSearchOpen] = useState(false);
   const [inChatQuery, setInChatQuery] = useState('');
@@ -102,7 +110,36 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
     [conversation.members, currentUserId]
   );
 
+  const hasSentRequestMessage = useMemo(
+    () => messages.some((m) => !m.deleted_at),
+    [messages]
+  );
+
+  const handleAccept = async () => {
+    setRequestBusy('accept');
+    try {
+      await onAcceptRequest();
+    } finally {
+      setRequestBusy(null);
+    }
+  };
+
+  const handleDecline = async () => {
+    setRequestBusy('decline');
+    try {
+      await onDeclineRequest();
+    } finally {
+      setRequestBusy(null);
+    }
+  };
+
   const statusText = useMemo(() => {
+    if (display.isIncomingRequest) {
+      return 'Message request';
+    }
+    if (display.isOutgoingRequest) {
+      return 'Request pending';
+    }
     if (typingNames.length > 0) {
       return typingNames.length === 1
         ? `${typingNames[0]} is typing...`
@@ -354,9 +391,21 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
           </div>
         ) : messages.length === 0 ? (
           <EmptyState
-            icon={MessageSquare}
-            title={`Begin your conversation with ${display.title}`}
-            description="Send a message, share an image, or attach a document below."
+            icon={display.isPendingRequest ? Inbox : MessageSquare}
+            title={
+              display.isIncomingRequest
+                ? `${display.title} wants to chat with you`
+                : display.isOutgoingRequest
+                  ? `Send a message request to ${display.title}`
+                  : `Begin your conversation with ${display.title}`
+            }
+            description={
+              display.isIncomingRequest
+                ? 'Accept the request below to start chatting. They will not know you viewed this request until you accept.'
+                : display.isOutgoingRequest
+                  ? `You can send one intro message below. Full chatting and media unlock once ${display.title} accepts.`
+                  : 'Send a message, share an image, or attach a document below.'
+            }
           />
         ) : (
           messages.map((msg, idx) => {
@@ -380,7 +429,7 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
                   highlighted={highlightedId === msg.id}
                   currentUserId={currentUserId}
                   otherMemberIds={otherMemberIds}
-                  showReadReceipts={showReadReceipts}
+                  showReadReceipts={showReadReceipts && !display.isPendingRequest}
                   onReply={setReplyingTo}
                   onEdit={onEditMessage}
                   onRequestDelete={setMessageToDelete}
@@ -407,15 +456,85 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
         </button>
       )}
 
-      {/* Composer */}
-      <MessageComposer
-        replyingTo={replyingTo}
-        onCancelReply={() => setReplyingTo(null)}
-        enterToSend={enterToSend}
-        sending={sending}
-        onTyping={onTyping}
-        onSend={handleSend}
-      />
+      {/* Composer or Request Controls */}
+      {display.isIncomingRequest ? (
+        <div className="border-t border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div className="mx-auto max-w-lg text-center space-y-3">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-[var(--cf-ink)]">
+                Accept message request from {display.title}?
+              </p>
+              <p className="text-xs leading-relaxed text-[var(--cf-muted)]">
+                Accepting moves this conversation into your inbox and unlocks messaging.{' '}
+                {display.title} won&apos;t know you&apos;ve seen this request until you accept.
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-2.5">
+              <button
+                type="button"
+                disabled={requestBusy !== null}
+                onClick={() => void handleDecline()}
+                className="inline-flex min-w-28 items-center justify-center gap-1.5 rounded-lg border border-[var(--cf-danger)]/40 bg-[var(--cf-danger-bg)] px-4 py-2 text-xs font-semibold text-[var(--cf-danger)] hover:opacity-90 transition-opacity disabled:opacity-50"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>{requestBusy === 'decline' ? 'Declining...' : 'Decline'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={requestBusy !== null}
+                onClick={() => void handleAccept()}
+                className="inline-flex min-w-28 items-center justify-center gap-1.5 rounded-lg bg-[var(--cf-accent)] px-4 py-2 text-xs font-semibold text-[#F5F0E5] hover:bg-[var(--cf-accent-hover)] transition-colors disabled:opacity-50"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>{requestBusy === 'accept' ? 'Accepting...' : 'Accept'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : display.isOutgoingRequest && hasSentRequestMessage ? (
+        <div className="border-t border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div className="mx-auto flex max-w-lg flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
+            <div className="flex items-center gap-2.5">
+              <Clock className="h-4 w-4 shrink-0 text-[var(--cf-muted)]" />
+              <p className="text-xs leading-relaxed text-[var(--cf-muted)]">
+                Message request sent to <span className="font-medium text-[var(--cf-ink)]">{display.title}</span>. You can send more messages once they accept.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={requestBusy !== null}
+              onClick={() => void handleDecline()}
+              className="whitespace-nowrap shrink-0 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--cf-danger)] hover:bg-[var(--cf-danger-bg)] transition-colors disabled:opacity-50"
+            >
+              {requestBusy === 'decline' ? 'Cancelling...' : 'Cancel Request'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {display.isOutgoingRequest && (
+            <div className="border-t border-[var(--cf-border)] bg-[var(--cf-surface)]/80 px-4 py-2 text-center text-xs text-[var(--cf-muted)]">
+              Send one intro message with your request. Full chatting unlocks after{' '}
+              <span className="font-medium text-[var(--cf-ink)]">{display.title}</span> accepts.
+            </div>
+          )}
+          <MessageComposer
+            replyingTo={replyingTo}
+            onCancelReply={() => setReplyingTo(null)}
+            enterToSend={enterToSend}
+            sending={sending}
+            allowAttachments={!display.isOutgoingRequest}
+            placeholder={
+              display.isOutgoingRequest
+                ? `Send a message request to ${display.title}...`
+                : 'Write a message...'
+            }
+            submitLabel={display.isOutgoingRequest ? 'Send Request' : 'Send'}
+            onTyping={display.isOutgoingRequest ? () => {} : onTyping}
+            onSend={handleSend}
+          />
+        </>
+      )}
 
       <ConfirmDialog
         open={Boolean(messageToDelete)}

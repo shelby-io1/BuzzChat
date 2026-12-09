@@ -58,11 +58,18 @@ create table if not exists public.conversations (
   description text not null default '',
   avatar_url text,
   created_by uuid not null references public.profiles(id) on delete cascade,
+  request_status text not null default 'accepted' check (request_status in ('pending', 'accepted')),
+  requested_by uuid references public.profiles(id) on delete set null,
   last_message_at timestamptz not null default now(),
   last_message_preview text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.conversations
+  add column if not exists request_status text not null default 'accepted';
+alter table public.conversations
+  add column if not exists requested_by uuid references public.profiles(id) on delete set null;
 
 create index if not exists idx_conversations_last_msg on public.conversations (last_message_at desc);
 
@@ -180,6 +187,10 @@ declare
   v_caller uuid := auth.uid();
   v_existing_id uuid;
   v_new_id uuid;
+  v_is_trusted boolean;
+  v_status text;
+  v_requested_by uuid;
+  v_preview text;
 begin
   if v_caller is null then
     raise exception 'Authentication required';
@@ -199,8 +210,26 @@ begin
     return v_existing_id;
   end if;
 
-  insert into public.conversations (type, created_by)
-  values ('direct', v_caller)
+  -- Auto-accept only if the recipient already saved the caller in their contacts
+  select exists (
+    select 1
+    from public.contacts
+    where owner_id = target_user_id
+      and contact_user_id = v_caller
+  ) into v_is_trusted;
+
+  if v_is_trusted then
+    v_status := 'accepted';
+    v_requested_by := null;
+    v_preview := null;
+  else
+    v_status := 'pending';
+    v_requested_by := v_caller;
+    v_preview := 'Sent a chat request';
+  end if;
+
+  insert into public.conversations (type, created_by, request_status, requested_by, last_message_preview)
+  values ('direct', v_caller, v_status, v_requested_by, v_preview)
   returning id into v_new_id;
 
   insert into public.conversation_members (conversation_id, user_id, role)
@@ -211,6 +240,143 @@ begin
   return v_new_id;
 end;
 $$;
+
+-- MESSAGE REQUEST HELPERS & RPCS
+create or replace function public.can_send_message_in_conversation(
+  p_conversation_id uuid,
+  p_user_id uuid,
+  p_message_type text
+)
+returns boolean
+language plpgsql
+security definer
+stable
+set search_path = public
+as $$
+declare
+  v_status text;
+  v_requested_by uuid;
+  v_existing_count integer;
+begin
+  if not public.is_conversation_member(p_conversation_id, p_user_id) then
+    return false;
+  end if;
+
+  select c.request_status, c.requested_by
+  into v_status, v_requested_by
+  from public.conversations c
+  where c.id = p_conversation_id;
+
+  if v_status is null or v_status = 'accepted' then
+    return true;
+  end if;
+
+  -- While pending, only the requester can send 1 initial text invite message
+  if v_status = 'pending'
+     and v_requested_by = p_user_id
+     and coalesce(p_message_type, 'text') = 'text' then
+    select count(*)
+    into v_existing_count
+    from public.messages m
+    where m.conversation_id = p_conversation_id
+      and m.deleted_at is null;
+    return v_existing_count = 0;
+  end if;
+
+  return false;
+end;
+$$;
+
+create or replace function public.accept_conversation_request(p_conversation_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_caller uuid := auth.uid();
+  v_conv record;
+begin
+  if v_caller is null then
+    raise exception 'Authentication required';
+  end if;
+
+  select id, request_status, requested_by
+  into v_conv
+  from public.conversations
+  where id = p_conversation_id;
+
+  if v_conv.id is null or not public.is_conversation_member(p_conversation_id, v_caller) then
+    raise exception 'Conversation not found';
+  end if;
+
+  if v_conv.request_status <> 'pending' then
+    return;
+  end if;
+
+  if v_conv.requested_by = v_caller then
+    raise exception 'Only the recipient can accept a message request';
+  end if;
+
+  update public.conversations
+  set request_status = 'accepted',
+      updated_at = now()
+  where id = p_conversation_id;
+end;
+$$;
+
+create or replace function public.decline_conversation_request(p_conversation_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_caller uuid := auth.uid();
+  v_conv record;
+begin
+  if v_caller is null then
+    raise exception 'Authentication required';
+  end if;
+
+  select id, request_status
+  into v_conv
+  from public.conversations
+  where id = p_conversation_id;
+
+  if v_conv.id is null or not public.is_conversation_member(p_conversation_id, v_caller) then
+    raise exception 'Conversation not found';
+  end if;
+
+  if v_conv.request_status <> 'pending' then
+    raise exception 'Only pending requests can be declined or cancelled';
+  end if;
+
+  delete from public.conversations
+  where id = p_conversation_id;
+end;
+$$;
+
+create or replace function public.guard_conversation_request_status()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if old.request_status = 'pending' and new.request_status is distinct from old.request_status then
+    if auth.uid() is not null and old.requested_by = auth.uid() then
+      raise exception 'Only the recipient can accept a message request';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_conversation_request_guard on public.conversations;
+create trigger on_conversation_request_guard
+  before update on public.conversations
+  for each row execute procedure public.guard_conversation_request_status();
 
 create or replace function public.create_group_conversation(
   p_title text,
@@ -505,7 +671,7 @@ create policy "messages_insert_member"
   to authenticated
   with check (
     sender_id = auth.uid()
-    and public.is_conversation_member(conversation_id, auth.uid())
+    and public.can_send_message_in_conversation(conversation_id, auth.uid(), message_type)
   );
 
 drop policy if exists "messages_update_sender" on public.messages;
@@ -597,6 +763,11 @@ create policy "attachments_insert_member"
   with check (
     uploader_id = auth.uid()
     and public.is_conversation_member(conversation_id, auth.uid())
+    and exists (
+      select 1 from public.conversations c
+      where c.id = conversation_id
+        and c.request_status = 'accepted'
+    )
   );
 
 -- REALTIME PUBLICATION
@@ -770,6 +941,9 @@ grant execute on function public.is_conversation_member(uuid, uuid) to authentic
 grant execute on function public.is_conversation_admin(uuid, uuid) to authenticated;
 grant execute on function public.create_direct_conversation(uuid) to authenticated;
 grant execute on function public.create_group_conversation(text, text, uuid[]) to authenticated;
+grant execute on function public.can_send_message_in_conversation(uuid, uuid, text) to authenticated;
+grant execute on function public.accept_conversation_request(uuid) to authenticated;
+grant execute on function public.decline_conversation_request(uuid) to authenticated;
 grant execute on function public.is_username_available(text) to anon, authenticated;
 grant execute on function public.search_directory_users(text) to authenticated;
 

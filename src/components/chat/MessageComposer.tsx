@@ -13,6 +13,9 @@ interface MessageComposerProps {
   onCancelReply: () => void;
   enterToSend: boolean;
   sending: boolean;
+  allowAttachments?: boolean;
+  placeholder?: string;
+  submitLabel?: string;
   onTyping: () => void;
   onSend: (params: { content: string; file: File | null }) => Promise<void>;
 }
@@ -22,6 +25,9 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
   onCancelReply,
   enterToSend,
   sending,
+  allowAttachments = true,
+  placeholder = 'Write a message...',
+  submitLabel = 'Send',
   onTyping,
   onSend,
 }) => {
@@ -164,40 +170,44 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
             <Smile className="h-4.5 w-4.5" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => imageInputRef.current?.click()}
-            aria-label="Attach image"
-            title="Attach image"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
-          >
-            <ImageIcon className="h-4.5 w-4.5" />
-          </button>
+          {allowAttachments && (
+            <>
+              <button
+                type="button"
+                onClick={() => imageInputRef.current?.click()}
+                aria-label="Attach image"
+                title="Attach image"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
+              >
+                <ImageIcon className="h-4.5 w-4.5" />
+              </button>
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            aria-label="Attach document"
-            title="Attach document"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
-          >
-            <Paperclip className="h-4.5 w-4.5" />
-          </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                aria-label="Attach document"
+                title="Attach document"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
+              >
+                <Paperclip className="h-4.5 w-4.5" />
+              </button>
 
-          <input
-            ref={imageInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleFilePick}
-            className="hidden"
-          />
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip,.md"
-            onChange={handleFilePick}
-            className="hidden"
-          />
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleFilePick}
+                className="hidden"
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip,.md"
+                onChange={handleFilePick}
+                className="hidden"
+              />
+            </>
+          )}
 
           {showEmojiPicker && (
             <div className="absolute bottom-12 left-0 z-30 grid w-56 max-w-[calc(100vw-2rem)] grid-cols-8 gap-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-2 shadow-sm">
@@ -227,7 +237,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
             onTyping();
           }}
           onKeyDown={handleKeyDown}
-          placeholder="Write a message..."
+          placeholder={placeholder}
           aria-label="Message text"
           className="max-h-32 min-h-[40px] min-w-0 flex-1 resize-none rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 sm:px-3.5 py-2 text-sm text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--cf-accent)]"
         />
@@ -235,11 +245,11 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
         <button
           type="submit"
           disabled={sending || (!content.trim() && !stagedFile)}
-          aria-label="Send message"
+          aria-label={submitLabel}
           className="flex h-10 w-10 sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--cf-accent)] sm:px-4 text-sm font-medium text-[#F5F0E5] hover:bg-[var(--cf-accent-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cf-accent)] disabled:opacity-50"
         >
           <Send className="h-4 w-4" />
-          <span className="hidden sm:inline">Send</span>
+          <span className="hidden sm:inline">{submitLabel}</span>
         </button>
       </form>
     </div>

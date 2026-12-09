@@ -98,7 +98,11 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     () =>
       conversations.reduce((acc, c) => {
         const archived = c.members.find((m) => m.user_id === currentUserId)?.is_archived;
-        return archived ? acc : acc + c.unread_count;
+        if (archived) return acc;
+        if (c.type === 'direct' && c.request_status === 'pending' && c.requested_by !== currentUserId) {
+          return acc + 1;
+        }
+        return acc + c.unread_count;
       }, 0),
     [conversations, currentUserId]
   );
@@ -241,7 +245,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       )
       .on(
         'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'conversations' },
+        { event: '*', schema: 'public', table: 'conversations' },
         () => {
           void loadConversations();
         }
@@ -312,28 +316,36 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       setMessages(msgs);
       setDrawerAttachments(atts);
 
-      const unreadIncomingIds = msgs
-        .filter(
-          (m) =>
-            m.sender_id !== currentUserId &&
-            !(m.receipts ?? []).some(
-              (r) => r.user_id === currentUserId && Boolean(r.read_at)
-            )
-        )
-        .map((m) => m.id);
-
-      await messageService.markMessagesRead(
-        activeConversationId,
-        currentUserId,
-        unreadIncomingIds,
-        settings?.show_read_receipts ?? true
+      const activeConv = conversationsRef.current.find(
+        (c) => c.id === activeConversationId
       );
+      const isPendingRequest =
+        activeConv?.type === 'direct' && activeConv.request_status === 'pending';
 
-      setConversations((prev) =>
-        prev.map((c) =>
-          c.id === activeConversationId ? { ...c, unread_count: 0 } : c
-        )
-      );
+      if (activeConv && !isPendingRequest) {
+        const unreadIncomingIds = msgs
+          .filter(
+            (m) =>
+              m.sender_id !== currentUserId &&
+              !(m.receipts ?? []).some(
+                (r) => r.user_id === currentUserId && Boolean(r.read_at)
+              )
+          )
+          .map((m) => m.id);
+
+        await messageService.markMessagesRead(
+          activeConversationId,
+          currentUserId,
+          unreadIncomingIds,
+          settings?.show_read_receipts ?? true
+        );
+
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === activeConversationId ? { ...c, unread_count: 0 } : c
+          )
+        );
+      }
     } catch (err: unknown) {
       showToast(
         err instanceof Error ? err.message : 'Unable to load conversation.',
@@ -396,7 +408,13 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             });
           }
 
-          if (hydrated.sender_id !== currentUserId) {
+          const currentConv = conversationsRef.current.find(
+            (c) => c.id === activeConversationId
+          );
+          const isPendingRequest =
+            currentConv?.type === 'direct' && currentConv.request_status === 'pending';
+
+          if (hydrated.sender_id !== currentUserId && !isPendingRequest) {
             await messageService.markMessagesRead(
               activeConversationId,
               currentUserId,
@@ -805,6 +823,62 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     }
   };
 
+  const handleAcceptRequest = async () => {
+    if (!activeConversation) return;
+    try {
+      await conversationService.acceptRequest(activeConversation.id);
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === activeConversation.id
+            ? { ...c, request_status: 'accepted' }
+            : c
+        )
+      );
+      await loadConversations();
+      const unreadIncomingIds = messages
+        .filter(
+          (m) =>
+            m.sender_id !== currentUserId &&
+            !(m.receipts ?? []).some(
+              (r) => r.user_id === currentUserId && Boolean(r.read_at)
+            )
+        )
+        .map((m) => m.id);
+      await messageService.markMessagesRead(
+        activeConversation.id,
+        currentUserId,
+        unreadIncomingIds,
+        settings?.show_read_receipts ?? true
+      );
+      showToast('Message request accepted. You can now chat freely.', 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to accept message request.',
+        'error'
+      );
+    }
+  };
+
+  const handleDeclineRequest = async () => {
+    if (!activeConversation) return;
+    const isOutgoing = activeConversation.requested_by === currentUserId;
+    try {
+      await conversationService.declineRequest(activeConversation.id);
+      setInfoOpen(false);
+      navigate('/app', { replace: true });
+      await loadConversations();
+      showToast(
+        isOutgoing ? 'Message request cancelled.' : 'Message request declined.',
+        'info'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to decline message request.',
+        'error'
+      );
+    }
+  };
+
   const handleConfirmDeleteConversation = async () => {
     if (!conversationToDelete) return;
     setDeletingConv(true);
@@ -974,6 +1048,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   senderName: msg.sender?.full_name,
                 })
               }
+              onAcceptRequest={handleAcceptRequest}
+              onDeclineRequest={handleDeclineRequest}
             />
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">

@@ -1,5 +1,5 @@
 import { getSupabaseClient } from '../lib/supabase';
-import type { Conversation, ConversationMember, MemberRole } from '../types/chat';
+import type { Conversation, ConversationMember, MemberRole, RequestStatus } from '../types/chat';
 
 interface RawConversationRow {
   id: string;
@@ -8,6 +8,8 @@ interface RawConversationRow {
   description: string;
   avatar_url: string | null;
   created_by: string;
+  request_status?: RequestStatus | null;
+  requested_by?: string | null;
   last_message_at: string;
   last_message_preview: string | null;
   created_at: string;
@@ -62,6 +64,8 @@ export const conversationService = {
           description: row.description,
           avatar_url: row.avatar_url,
           created_by: row.created_by,
+          request_status: row.request_status ?? 'accepted',
+          requested_by: row.requested_by ?? null,
           last_message_at: row.last_message_at,
           last_message_preview: row.last_message_preview,
           created_at: row.created_at,
@@ -160,6 +164,22 @@ export const conversationService = {
       .update({ role })
       .eq('conversation_id', conversationId)
       .eq('user_id', userId);
+    if (error) throw error;
+  },
+
+  async acceptRequest(conversationId: string) {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('accept_conversation_request', {
+      p_conversation_id: conversationId,
+    });
+    if (error) throw error;
+  },
+
+  async declineRequest(conversationId: string) {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('decline_conversation_request', {
+      p_conversation_id: conversationId,
+    });
     if (error) throw error;
   },
 
