@@ -77,12 +77,23 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {isSafeUrl(attachment.signed_url) ? (
-          <img
-            src={attachment.signed_url}
-            alt={attachment.file_name}
-            referrerPolicy="no-referrer"
-            className="max-h-full max-w-full rounded-lg object-contain"
-          />
+          attachment.mime_type.startsWith('video/') ||
+          /\.(mp4|webm|mov|m4v)$/i.test(attachment.file_name) ? (
+            <video
+              src={attachment.signed_url}
+              controls
+              autoPlay
+              playsInline
+              className="max-h-full max-w-full rounded-lg bg-black object-contain"
+            />
+          ) : (
+            <img
+              src={attachment.signed_url}
+              alt={attachment.file_name}
+              referrerPolicy="no-referrer"
+              className="max-h-full max-w-full rounded-lg object-contain"
+            />
+          )
         ) : (
           <p className="text-sm text-[#E9E2D0]/80">Preview unavailable.</p>
         )}

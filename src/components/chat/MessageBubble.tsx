@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCheck,
@@ -24,6 +24,15 @@ import type { Attachment, Message, MessageReaction } from '../../types/chat';
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '🙏', '🎉'];
 const URL_REGEX = /(https?:\/\/[^\s<]+|www\.[^\s<]+)/gi;
+const SWIPE_REPLY_THRESHOLD = 54;
+const SWIPE_MAX_OFFSET = 76;
+
+function isVideoAttachment(att: Attachment): boolean {
+  return (
+    att.mime_type.startsWith('video/') ||
+    /\.(mp4|webm|mov|m4v)$/i.test(att.file_name)
+  );
+}
 
 function renderMessageWithLinks(text: string, isOwn: boolean): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
@@ -130,6 +139,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const [editDraft, setEditDraft] = useState(message.content);
   const [savingEdit, setSavingEdit] = useState(false);
   const [showReactionPicker, setShowReactionPicker] = useState(false);
+  const [swipeOffset, setSwipeOffset] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
+
+  const touchStartRef = useRef<{ x: number; y: number; locked: 'h' | 'v' | null; buzzed: boolean } | null>(null);
 
   useEffect(() => {
     if (!showReactionPicker) return;
@@ -212,14 +225,108 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     }
   };
 
+  const canSwipeReply = !isDeleted && !callLog && !editing && !message.optimistic_status;
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!canSwipeReply || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    touchStartRef.current = { x: t.clientX, y: t.clientY, locked: null, buzzed: false };
+    setIsSwiping(false);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    if (!start || !canSwipeReply || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+
+    if (!start.locked) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+        start.locked = 'v';
+        return;
+      }
+      if (Math.abs(dx) > 10) {
+        start.locked = 'h';
+      } else {
+        return;
+      }
+    }
+
+    if (start.locked === 'v') return;
+
+    // Pull incoming bubbles right (->) and own bubbles left (<-) toward center
+    const validDirection = isOwn ? dx < 0 : dx > 0;
+    if (!validDirection) {
+      setSwipeOffset(0);
+      return;
+    }
+
+    const abs = Math.min(Math.abs(dx), SWIPE_MAX_OFFSET);
+    const damped = abs > SWIPE_REPLY_THRESHOLD
+      ? SWIPE_REPLY_THRESHOLD + (abs - SWIPE_REPLY_THRESHOLD) * 0.45
+      : abs;
+    const signed = isOwn ? -damped : damped;
+
+    setIsSwiping(true);
+    setSwipeOffset(signed);
+
+    if (abs >= SWIPE_REPLY_THRESHOLD && !start.buzzed) {
+      start.buzzed = true;
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        try {
+          navigator.vibrate(15);
+        } catch {
+          // Ignore unsupported vibration
+        }
+      }
+    }
+  };
+
+  const handleTouchEnd = () => {
+    const triggered = Math.abs(swipeOffset) >= SWIPE_REPLY_THRESHOLD;
+    touchStartRef.current = null;
+    setIsSwiping(false);
+    setSwipeOffset(0);
+    if (triggered && canSwipeReply) {
+      onReply(message);
+    }
+  };
+
+  const swipeProgress = Math.min(1, Math.abs(swipeOffset) / SWIPE_REPLY_THRESHOLD);
+
   return (
     <div
       id={`msg-${message.id}`}
-      className={`group flex w-full min-w-0 flex-col ${isOwn ? 'items-end' : 'items-start'} ${
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
+      className={`group relative flex w-full min-w-0 flex-col touch-pan-y ${isOwn ? 'items-end' : 'items-start'} ${
         highlighted ? 'rounded-lg bg-[var(--cf-accent)]/10 px-2 py-1 transition-colors' : ''
       }`}
     >
+      {/* Swipe-to-reply indicator */}
+      {Math.abs(swipeOffset) > 8 && (
+        <div
+          aria-hidden="true"
+          style={{
+            opacity: swipeProgress,
+            transform: `translateY(-50%) scale(${0.65 + swipeProgress * 0.35})`,
+          }}
+          className={`pointer-events-none absolute top-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-[var(--cf-border)] bg-[var(--cf-surface)] text-[var(--cf-accent)] shadow-sm ${
+            isOwn ? 'right-1' : 'left-1'
+          }`}
+        >
+          <Reply className="h-4 w-4" />
+        </div>
+      )}
+
       <div
+        style={{
+          transform: swipeOffset !== 0 ? `translateX(${swipeOffset}px)` : undefined,
+          transition: isSwiping ? 'none' : 'transform 180ms ease-out',
+        }}
         className={`relative flex min-w-0 max-w-[88%] sm:max-w-[75%] md:max-w-[65ch] flex-col gap-1 ${
           isOwn ? 'items-end sm:flex-row-reverse sm:items-end sm:gap-2' : 'items-start sm:flex-row sm:items-end sm:gap-2'
         }`}
@@ -385,6 +492,19 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                           className="max-h-48 max-w-[220px] sm:max-w-[250px] w-auto object-cover"
                         />
                       </button>
+                    ) : isVideoAttachment(att) && isSafeUrl(att.signed_url) ? (
+                      <div
+                        key={att.id}
+                        className="overflow-hidden rounded-lg border border-black/15 bg-black"
+                      >
+                        <video
+                          src={att.signed_url}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="max-h-56 max-w-[230px] sm:max-w-[260px] w-full bg-black object-contain"
+                        />
+                      </div>
                     ) : (
                       <div
                         key={att.id}
