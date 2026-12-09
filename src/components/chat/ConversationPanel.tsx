@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -26,6 +26,8 @@ interface ConversationPanelProps {
   conversation: Conversation;
   messages: Message[];
   loadingMessages: boolean;
+  isThreadLoaded: boolean;
+  unreadDividerInfo: { firstUnreadMessageId: string; count: number } | null;
   contactsMap: Map<string, Contact>;
   currentUserId: string;
   onlineUserIds: Set<string>;
@@ -58,6 +60,8 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   conversation,
   messages,
   loadingMessages,
+  isThreadLoaded,
+  unreadDividerInfo,
   contactsMap,
   currentUserId,
   onlineUserIds,
@@ -95,8 +99,10 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
 
   const feedRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const hasInitialScrolledRef = useRef(false);
+  const unreadDividerRef = useRef<HTMLDivElement>(null);
+  const scrolledConversationIdRef = useRef<string | null>(null);
   const prevMessageCountRef = useRef(0);
+  const userScrolledUpRef = useRef(false);
 
   const display = useMemo(
     () => getConversationDisplay(conversation, currentUserId, contactsMap),
@@ -167,26 +173,36 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
     setInChatQuery('');
     setMatchIndex(0);
     setShowScrollBottom(false);
-    hasInitialScrolledRef.current = false;
+    scrolledConversationIdRef.current = null;
     prevMessageCountRef.current = 0;
+    userScrolledUpRef.current = false;
   }, [conversation.id]);
 
-  // Open chats immediately at the most recent messages, and smooth-scroll on new incoming/sent messages
-  useEffect(() => {
-    if (loadingMessages || jumpTargetMessageId) return;
+  // Open chats immediately at the "New Messages" divider (if unread) or at the latest messages
+  useLayoutEffect(() => {
+    if (!isThreadLoaded || jumpTargetMessageId) return;
     const feed = feedRef.current;
     if (!feed) return;
 
-    if (!hasInitialScrolledRef.current) {
-      const snapToBottom = () => {
-        if (feedRef.current) {
+    if (scrolledConversationIdRef.current !== conversation.id) {
+      const positionThread = () => {
+        if (!feedRef.current) return;
+        if (unreadDividerInfo && unreadDividerRef.current) {
+          unreadDividerRef.current.scrollIntoView({
+            behavior: 'auto',
+            block: 'start',
+          });
+          // Leave a slight breathing margin above the "New Messages" banner
+          feedRef.current.scrollTop = Math.max(0, feedRef.current.scrollTop - 16);
+        } else {
           feedRef.current.scrollTop = feedRef.current.scrollHeight;
         }
       };
-      snapToBottom();
-      const rafId = window.requestAnimationFrame(snapToBottom);
-      const timerId = window.setTimeout(snapToBottom, 120);
-      hasInitialScrolledRef.current = true;
+
+      positionThread();
+      const rafId = window.requestAnimationFrame(positionThread);
+      const timerId = window.setTimeout(positionThread, 120);
+      scrolledConversationIdRef.current = conversation.id;
       prevMessageCountRef.current = messages.length;
       return () => {
         window.cancelAnimationFrame(rafId);
@@ -203,7 +219,14 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
       }
     }
     prevMessageCountRef.current = messages.length;
-  }, [loadingMessages, messages, conversation.id, jumpTargetMessageId, currentUserId]);
+  }, [
+    isThreadLoaded,
+    messages,
+    conversation.id,
+    jumpTargetMessageId,
+    unreadDividerInfo,
+    currentUserId,
+  ]);
 
   // Jump & highlight target message
   const scrollToMessage = (messageId: string) => {
@@ -243,7 +266,23 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
     const el = feedRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    userScrolledUpRef.current = distanceFromBottom > 120;
     setShowScrollBottom(distanceFromBottom > 240);
+  };
+
+  // Keep feed pinned at the bottom when lazy images finish loading after opening a chat
+  const handleFeedMediaLoad = () => {
+    if (
+      !isThreadLoaded ||
+      jumpTargetMessageId ||
+      unreadDividerInfo ||
+      userScrolledUpRef.current
+    ) {
+      return;
+    }
+    if (feedRef.current) {
+      feedRef.current.scrollTop = feedRef.current.scrollHeight;
+    }
   };
 
   const handleSend = async (params: { content: string; file: File | null }) => {
@@ -421,6 +460,7 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
       <div
         ref={feedRef}
         onScroll={handleFeedScroll}
+        onLoadCapture={handleFeedMediaLoad}
         className="flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-5 space-y-3"
       >
         {loadingMessages ? (
@@ -460,6 +500,25 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
                     <span className="text-xs font-medium text-[var(--cf-muted)]">
                       {formatDateDivider(msg.created_at)}
                     </span>
+                  </div>
+                )}
+                {unreadDividerInfo && msg.id === unreadDividerInfo.firstUnreadMessageId && (
+                  <div
+                    id="unread-messages-divider"
+                    ref={unreadDividerRef}
+                    role="separator"
+                    aria-label={`${unreadDividerInfo.count} new ${
+                      unreadDividerInfo.count === 1 ? 'message' : 'messages'
+                    }`}
+                    className="my-4 flex items-center gap-3"
+                  >
+                    <div className="h-px flex-1 bg-[var(--cf-accent)]/40" />
+                    <span className="shrink-0 rounded-full border border-[var(--cf-accent)]/35 bg-[var(--cf-accent)]/12 px-3 py-0.5 text-[11px] font-semibold tracking-wide text-[var(--cf-accent)] dark:text-[#A7C496]">
+                      {unreadDividerInfo.count === 1
+                        ? '1 New Message'
+                        : `${unreadDividerInfo.count} New Messages`}
+                    </span>
+                    <div className="h-px flex-1 bg-[var(--cf-accent)]/40" />
                   </div>
                 )}
                 <MessageBubble

@@ -55,6 +55,11 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [loadedConversationId, setLoadedConversationId] = useState<string | null>(null);
+  const [unreadDividerInfo, setUnreadDividerInfo] = useState<{
+    firstUnreadMessageId: string;
+    count: number;
+  } | null>(null);
   const [drawerAttachments, setDrawerAttachments] = useState<Attachment[]>([]);
 
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
@@ -112,6 +117,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const typingTimeoutsRef = useRef<Map<string, number>>(new Map());
   const conversationsRef = useRef<Conversation[]>(conversations);
   conversationsRef.current = conversations;
+  const threadLoadSeqRef = useRef<number>(0);
 
   const playNotificationChime = useCallback(() => {
     try {
@@ -315,26 +321,60 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 
   // Load Active Conversation Messages & Attachments + Mark Read
   const loadActiveThread = useCallback(async () => {
+    const seq = ++threadLoadSeqRef.current;
+
     if (!activeConversationId || !currentUserId) {
       setMessages([]);
       setDrawerAttachments([]);
+      setLoadedConversationId(null);
+      setUnreadDividerInfo(null);
       return;
     }
 
     setLoadingMessages(true);
+    setLoadedConversationId(null);
+    setUnreadDividerInfo(null);
+    setMessages([]);
     try {
       const [msgs, atts] = await Promise.all([
         messageService.listMessages(activeConversationId, currentUserId),
         messageService.listConversationAttachments(activeConversationId),
       ]);
-      setMessages(msgs);
-      setDrawerAttachments(atts);
+      if (threadLoadSeqRef.current !== seq) return;
 
       const activeConv = conversationsRef.current.find(
         (c) => c.id === activeConversationId
       );
       const isPendingRequest =
         activeConv?.type === 'direct' && activeConv.request_status === 'pending';
+      const myMembership = activeConv?.members.find(
+        (m) => m.user_id === currentUserId
+      );
+
+      // Compute WhatsApp-style "New Messages" divider before marking as read
+      if (activeConv && !isPendingRequest) {
+        const lastReadMs = myMembership?.last_read_at
+          ? new Date(myMembership.last_read_at).getTime()
+          : 0;
+        const unreadIncoming = msgs.filter(
+          (m) =>
+            m.sender_id !== currentUserId &&
+            !m.deleted_at &&
+            new Date(m.created_at).getTime() > lastReadMs
+        );
+        if (unreadIncoming.length > 0) {
+          setUnreadDividerInfo({
+            firstUnreadMessageId: unreadIncoming[0].id,
+            count: unreadIncoming.length,
+          });
+        } else {
+          setUnreadDividerInfo(null);
+        }
+      }
+
+      setMessages(msgs);
+      setDrawerAttachments(atts);
+      setLoadedConversationId(activeConversationId);
 
       if (activeConv && !isPendingRequest) {
         const unreadIncomingIds = msgs
@@ -354,19 +394,34 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           settings?.show_read_receipts ?? true
         );
 
+        const nowIso = new Date().toISOString();
         setConversations((prev) =>
           prev.map((c) =>
-            c.id === activeConversationId ? { ...c, unread_count: 0 } : c
+            c.id === activeConversationId
+              ? {
+                  ...c,
+                  unread_count: 0,
+                  members: c.members.map((m) =>
+                    m.user_id === currentUserId
+                      ? { ...m, last_read_at: nowIso }
+                      : m
+                  ),
+                }
+              : c
           )
         );
       }
     } catch (err: unknown) {
-      showToast(
-        err instanceof Error ? err.message : 'Unable to load conversation.',
-        'error'
-      );
+      if (threadLoadSeqRef.current === seq) {
+        showToast(
+          err instanceof Error ? err.message : 'Unable to load conversation.',
+          'error'
+        );
+      }
     } finally {
-      setLoadingMessages(false);
+      if (threadLoadSeqRef.current === seq) {
+        setLoadingMessages(false);
+      }
     }
   }, [activeConversationId, currentUserId, settings?.show_read_receipts, showToast]);
 
@@ -727,6 +782,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       optimistic_status: 'sending',
     };
 
+    setUnreadDividerInfo(null);
     setMessages((prev) => [...prev, optimistic]);
 
     try {
@@ -1100,6 +1156,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               conversation={activeConversation}
               messages={messages}
               loadingMessages={loadingMessages}
+              isThreadLoaded={loadedConversationId === activeConversation.id && !loadingMessages}
+              unreadDividerInfo={unreadDividerInfo}
               contactsMap={contactsMap}
               currentUserId={currentUserId}
               onlineUserIds={onlineUserIds}
