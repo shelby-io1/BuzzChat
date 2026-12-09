@@ -118,17 +118,18 @@ create table if not exists public.message_receipts (
 
 create index if not exists idx_receipts_message on public.message_receipts (message_id);
 
--- 8. MESSAGE REACTIONS
+-- 8. MESSAGE REACTIONS (one reaction per user per message)
 create table if not exists public.message_reactions (
   id uuid primary key default gen_random_uuid(),
   message_id uuid not null references public.messages(id) on delete cascade,
   user_id uuid not null references public.profiles(id) on delete cascade,
   emoji text not null,
   created_at timestamptz not null default now(),
-  constraint unique_reaction_per_user unique (message_id, user_id, emoji)
+  constraint unique_one_reaction_per_user unique (message_id, user_id)
 );
 
 create index if not exists idx_reactions_message on public.message_reactions (message_id);
+alter table public.message_reactions replica identity full;
 
 -- 9. ATTACHMENTS
 create table if not exists public.attachments (
@@ -889,6 +890,13 @@ create policy "reactions_delete_own"
   on public.message_reactions for delete
   to authenticated
   using (user_id = auth.uid());
+
+drop policy if exists "reactions_update_own" on public.message_reactions;
+create policy "reactions_update_own"
+  on public.message_reactions for update
+  to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid());
 
 -- ATTACHMENTS POLICIES
 drop policy if exists "attachments_select_member" on public.attachments;

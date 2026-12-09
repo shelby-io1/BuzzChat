@@ -1,6 +1,6 @@
 import { getSupabaseClient } from '../lib/supabase';
 import { storageService } from './storageService';
-import type { Attachment, Message, MessageType } from '../types/chat';
+import type { Attachment, Message, MessageReaction, MessageType } from '../types/chat';
 
 export const messageService = {
   async listMessages(
@@ -21,11 +21,12 @@ export const messageService = {
       `
       )
       .eq('conversation_id', conversationId)
-      .order('created_at', { ascending: true })
+      .order('created_at', { ascending: false })
       .limit(limit);
 
     if (error) throw error;
-    let rawMessages = (data ?? []) as Message[];
+    // Reverse so we keep the latest `limit` messages in chronological order (oldest -> newest)
+    let rawMessages = ((data ?? []) as Message[]).reverse();
 
     // Filter out messages the current user chose "Delete for me" on
     if (currentUserId && rawMessages.length > 0) {
@@ -109,6 +110,17 @@ export const messageService = {
     file?: File | null;
   }): Promise<Message> {
     const supabase = getSupabaseClient();
+
+    // Upload media to storage BEFORE inserting the message row so recipients
+    // do not receive a realtime message with missing attachment metadata
+    const uploaded = params.file
+      ? await storageService.uploadChatAttachment({
+          conversationId: params.conversationId,
+          messageId: params.id,
+          file: params.file,
+        })
+      : null;
+
     const { data: inserted, error } = await supabase
       .from('messages')
       .insert({
@@ -125,13 +137,7 @@ export const messageService = {
     if (error) throw error;
 
     const attachments: Attachment[] = [];
-    if (params.file) {
-      const uploaded = await storageService.uploadChatAttachment({
-        conversationId: params.conversationId,
-        messageId: params.id,
-        file: params.file,
-      });
-
+    if (uploaded) {
       const kind = uploaded.mimeType.startsWith('image/') ? 'image' : 'document';
       const { data: attRow, error: attError } = await supabase
         .from('attachments')
@@ -254,24 +260,37 @@ export const messageService = {
     }
   },
 
-  async toggleReaction(messageId: string, userId: string, emoji: string, alreadyReacted: boolean) {
+  async toggleReaction(
+    messageId: string,
+    userId: string,
+    emoji: string,
+    alreadyReacted: boolean
+  ): Promise<MessageReaction | null> {
     const supabase = getSupabaseClient();
+    // Always remove any previous reaction by this user on this message
+    // so each participant has at most 1 emoji reaction per message
+    const { error: deleteError } = await supabase
+      .from('message_reactions')
+      .delete()
+      .eq('message_id', messageId)
+      .eq('user_id', userId);
+    if (deleteError) throw deleteError;
+
     if (alreadyReacted) {
-      const { error } = await supabase
-        .from('message_reactions')
-        .delete()
-        .eq('message_id', messageId)
-        .eq('user_id', userId)
-        .eq('emoji', emoji);
-      if (error) throw error;
-    } else {
-      const { error } = await supabase.from('message_reactions').insert({
+      return null;
+    }
+
+    const { data, error } = await supabase
+      .from('message_reactions')
+      .insert({
         message_id: messageId,
         user_id: userId,
         emoji,
-      });
-      if (error) throw error;
-    }
+      })
+      .select('*')
+      .single();
+    if (error) throw error;
+    return data as MessageReaction;
   },
 
   async markMessagesRead(

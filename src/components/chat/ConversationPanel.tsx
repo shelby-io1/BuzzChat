@@ -95,6 +95,8 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
 
   const feedRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const hasInitialScrolledRef = useRef(false);
+  const prevMessageCountRef = useRef(0);
 
   const display = useMemo(
     () => getConversationDisplay(conversation, currentUserId, contactsMap),
@@ -164,13 +166,44 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
     setInChatSearchOpen(false);
     setInChatQuery('');
     setMatchIndex(0);
+    setShowScrollBottom(false);
+    hasInitialScrolledRef.current = false;
+    prevMessageCountRef.current = 0;
   }, [conversation.id]);
 
-  // Auto-scroll to bottom on new messages unless searching or jumping
+  // Open chats immediately at the most recent messages, and smooth-scroll on new incoming/sent messages
   useEffect(() => {
-    if (jumpTargetMessageId) return;
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, conversation.id, jumpTargetMessageId]);
+    if (loadingMessages || jumpTargetMessageId) return;
+    const feed = feedRef.current;
+    if (!feed) return;
+
+    if (!hasInitialScrolledRef.current) {
+      const snapToBottom = () => {
+        if (feedRef.current) {
+          feedRef.current.scrollTop = feedRef.current.scrollHeight;
+        }
+      };
+      snapToBottom();
+      const rafId = window.requestAnimationFrame(snapToBottom);
+      const timerId = window.setTimeout(snapToBottom, 120);
+      hasInitialScrolledRef.current = true;
+      prevMessageCountRef.current = messages.length;
+      return () => {
+        window.cancelAnimationFrame(rafId);
+        window.clearTimeout(timerId);
+      };
+    }
+
+    if (messages.length > prevMessageCountRef.current) {
+      const lastMessage = messages[messages.length - 1];
+      const distanceFromBottom =
+        feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+      if (lastMessage?.sender_id === currentUserId || distanceFromBottom < 300) {
+        bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }
+    }
+    prevMessageCountRef.current = messages.length;
+  }, [loadingMessages, messages, conversation.id, jumpTargetMessageId, currentUserId]);
 
   // Jump & highlight target message
   const scrollToMessage = (messageId: string) => {

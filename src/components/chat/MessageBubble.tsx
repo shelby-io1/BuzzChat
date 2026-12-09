@@ -64,8 +64,20 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const isDeleted = Boolean(message.deleted_at);
 
   const groupedReactions = useMemo(() => {
-    const map = new Map<string, { count: number; reactedByMe: boolean }>();
+    // Enforce at most 1 reaction per user (keep the newest if older rows exist)
+    const latestByUser = new Map<string, MessageReaction>();
     (message.reactions ?? []).forEach((r: MessageReaction) => {
+      const prev = latestByUser.get(r.user_id);
+      if (
+        !prev ||
+        new Date(r.created_at).getTime() >= new Date(prev.created_at).getTime()
+      ) {
+        latestByUser.set(r.user_id, r);
+      }
+    });
+
+    const map = new Map<string, { count: number; reactedByMe: boolean }>();
+    latestByUser.forEach((r) => {
       const entry = map.get(r.emoji) ?? { count: 0, reactedByMe: false };
       entry.count += 1;
       if (r.user_id === currentUserId) entry.reactedByMe = true;

@@ -420,6 +420,28 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               );
               return [...fresh, ...prev];
             });
+          } else if (hydrated.message_type !== 'text') {
+            // Attachment row is inserted right after the message row; re-fetch briefly so media appears live
+            window.setTimeout(async () => {
+              const refreshed = await messageService.fetchMessageById(hydrated.id);
+              if (!refreshed || !refreshed.attachments || refreshed.attachments.length === 0) {
+                return;
+              }
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === refreshed.id
+                    ? { ...m, attachments: refreshed.attachments }
+                    : m
+                )
+              );
+              setDrawerAttachments((prev) => {
+                const existingIds = new Set(prev.map((a) => a.id));
+                const fresh = (refreshed.attachments ?? []).filter(
+                  (a) => !existingIds.has(a.id)
+                );
+                return [...fresh, ...prev];
+              });
+            }, 450);
           }
 
           const currentConv = conversationsRef.current.find(
@@ -507,14 +529,16 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         'postgres_changes',
         { event: '*', schema: 'public', table: 'message_reactions' },
         (payload) => {
-          if (payload.eventType === 'INSERT') {
+          if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
             const reaction = payload.new as MessageReaction;
             setMessages((prev) =>
               prev.map((m) => {
                 if (m.id !== reaction.message_id) return m;
-                const existing = m.reactions ?? [];
-                if (existing.some((r) => r.id === reaction.id)) return m;
-                return { ...m, reactions: [...existing, reaction] };
+                // Keep at most 1 reaction per user per message (prevents duplicates & multi-emoji per user)
+                const filtered = (m.reactions ?? []).filter(
+                  (r) => r.user_id !== reaction.user_id && r.id !== reaction.id
+                );
+                return { ...m, reactions: [...filtered, reaction] };
               })
             );
           } else if (payload.eventType === 'DELETE') {
@@ -817,41 +841,24 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     alreadyReacted: boolean
   ) => {
     try {
-      await messageService.toggleReaction(
+      const saved = await messageService.toggleReaction(
         messageId,
         currentUserId,
         emoji,
         alreadyReacted
       );
-      if (alreadyReacted) {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === messageId
-              ? {
-                  ...m,
-                  reactions: (m.reactions ?? []).filter(
-                    (r) => !(r.user_id === currentUserId && r.emoji === emoji)
-                  ),
-                }
-              : m
-          )
-        );
-      } else {
-        const tempReaction: MessageReaction = {
-          id: crypto.randomUUID(),
-          message_id: messageId,
-          user_id: currentUserId,
-          emoji,
-          created_at: new Date().toISOString(),
-        };
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === messageId
-              ? { ...m, reactions: [...(m.reactions ?? []), tempReaction] }
-              : m
-          )
-        );
-      }
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== messageId) return m;
+          const withoutMine = (m.reactions ?? []).filter(
+            (r) => r.user_id !== currentUserId
+          );
+          return {
+            ...m,
+            reactions: saved ? [...withoutMine, saved] : withoutMine,
+          };
+        })
+      );
     } catch (err: unknown) {
       showToast(
         err instanceof Error ? err.message : 'Unable to update reaction.',
