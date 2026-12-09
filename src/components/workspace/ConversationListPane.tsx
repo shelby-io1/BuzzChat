@@ -17,6 +17,7 @@ import {
 import { Avatar } from '../ui/Avatar';
 import { EmptyState } from '../ui/EmptyState';
 import { formatConversationDate } from '../../utils/formatters';
+import { formatCallLogPreview } from '../../utils/callHelpers';
 import { getConversationDisplay } from '../../utils/conversationHelpers';
 import type { Contact, Conversation, Message } from '../../types/chat';
 
@@ -374,7 +375,9 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                                 : 'Multiple people typing...'}
                             </span>
                           ) : (
-                            conv.last_message_preview || 'No messages yet'
+                            formatCallLogPreview(conv.last_message_preview) ||
+                            conv.last_message_preview ||
+                            'No messages yet'
                           )}
                         </p>
 
@@ -532,7 +535,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                       </div>
                       <p className="mt-1 truncate text-xs text-[var(--cf-muted)]">
                         {msg.sender?.full_name ? `${msg.sender.full_name}: ` : ''}
-                        {msg.content}
+                        {formatCallLogPreview(msg.content) || msg.content}
                       </p>
                     </button>
                   );

@@ -565,6 +565,11 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
                   onToggleReaction={onToggleReaction}
                   onOpenAttachment={onOpenAttachment}
                   onJumpToMessage={scrollToMessage}
+                  onCallBack={
+                    !display.isGroup && !display.isPendingRequest && !inCall
+                      ? onStartCall
+                      : undefined
+                  }
                 />
               </React.Fragment>
             );

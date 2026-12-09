@@ -21,7 +21,8 @@ import { NewChatModal } from '../components/modals/NewChatModal';
 import { NewGroupModal } from '../components/modals/NewGroupModal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { BuzzChatMark } from '../components/ui/BuzzChatLogo';
-import { useWebRTCCall } from '../hooks/useWebRTCCall';
+import { useWebRTCCall, type CallLogEvent } from '../hooks/useWebRTCCall';
+import { encodeCallLogMessage, formatCallLogPreview } from '../utils/callHelpers';
 import { getConversationDisplay } from '../utils/conversationHelpers';
 import type {
   Attachment,
@@ -88,27 +89,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     useState<Conversation | null>(null);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [deletingConv, setDeletingConv] = useState(false);
-
-  const {
-    callSession,
-    localStream,
-    remoteStream,
-    isMuted: callMuted,
-    isCameraOff: callCameraOff,
-    peerMuted,
-    peerCameraOff,
-    formattedDuration: callDuration,
-    startCall,
-    acceptIncomingCall,
-    declineIncomingCall,
-    endCall,
-    toggleMute: toggleCallMute,
-    toggleCamera: toggleCallCamera,
-  } = useWebRTCCall({
-    currentUserId,
-    currentProfile: profile,
-    onNotify: showToast,
-  });
 
   const activeConversationId = routeConversationId ?? null;
   const activeConversation = useMemo(
@@ -198,6 +178,56 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       setLoadingConversations(false);
     }
   }, [currentUserId, showToast]);
+
+  const handleLogCallEvent = useCallback(
+    async (event: CallLogEvent) => {
+      if (!currentUserId) return;
+      try {
+        const messageId = crypto.randomUUID();
+        const saved = await messageService.sendMessage({
+          id: messageId,
+          conversationId: event.conversationId,
+          senderId: currentUserId,
+          content: encodeCallLogMessage(event),
+          messageType: 'text',
+        });
+        if (event.conversationId === activeConversationId) {
+          setMessages((prev) =>
+            prev.some((m) => m.id === saved.id) ? prev : [...prev, saved]
+          );
+        }
+        void loadConversations();
+      } catch (err) {
+        console.error('Failed to log call event in chat:', err);
+      }
+    },
+    [currentUserId, activeConversationId, loadConversations]
+  );
+
+  const {
+    callSession,
+    localStream,
+    remoteStream,
+    isMuted: callMuted,
+    isCameraOff: callCameraOff,
+    facingMode: callFacingMode,
+    flippingCamera,
+    peerMuted,
+    peerCameraOff,
+    formattedDuration: callDuration,
+    startCall,
+    acceptIncomingCall,
+    declineIncomingCall,
+    endCall,
+    toggleMute: toggleCallMute,
+    toggleCamera: toggleCallCamera,
+    flipCamera,
+  } = useWebRTCCall({
+    currentUserId,
+    currentProfile: profile,
+    onNotify: showToast,
+    onLogCallEvent: handleLogCallEvent,
+  });
 
   const loadContacts = useCallback(async () => {
     if (!currentUserId) return;
@@ -339,7 +369,10 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 document.hidden
               ) {
                 new Notification('New BuzzChat message', {
-                  body: newMsg.content || 'Sent an attachment',
+                  body:
+                    formatCallLogPreview(newMsg.content) ||
+                    newMsg.content ||
+                    'Sent an attachment',
                 });
               }
             }
@@ -1315,6 +1348,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         remoteStream={remoteStream}
         isMuted={callMuted}
         isCameraOff={callCameraOff}
+        facingMode={callFacingMode}
+        flippingCamera={flippingCamera}
         peerMuted={peerMuted}
         peerCameraOff={peerCameraOff}
         formattedDuration={callDuration}
@@ -1323,6 +1358,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         onEnd={endCall}
         onToggleMute={toggleCallMute}
         onToggleCamera={toggleCallCamera}
+        onFlipCamera={flipCamera}
       />
 
       <MediaLightbox

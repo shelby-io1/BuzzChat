@@ -5,6 +5,7 @@ import type { Profile } from '../types/chat';
 
 export type CallType = 'audio' | 'video';
 export type CallStatus = 'idle' | 'calling' | 'incoming' | 'connecting' | 'connected';
+export type CameraFacingMode = 'user' | 'environment';
 
 export interface CallPeer {
   id: string;
@@ -22,10 +23,18 @@ export interface ActiveCallSession {
   isCaller: boolean;
 }
 
+export interface CallLogEvent {
+  conversationId: string;
+  callType: CallType;
+  outcome: 'completed' | 'missed' | 'declined';
+  durationSeconds: number;
+}
+
 interface UseWebRTCCallOptions {
   currentUserId: string;
   currentProfile: Profile | null;
   onNotify: (message: string, variant?: 'info' | 'success' | 'error') => void;
+  onLogCallEvent?: (event: CallLogEvent) => Promise<void> | void;
 }
 
 const RTC_CONFIG: RTCConfiguration = {
@@ -83,12 +92,15 @@ export function useWebRTCCall({
   currentUserId,
   currentProfile,
   onNotify,
+  onLogCallEvent,
 }: UseWebRTCCallOptions) {
   const [callSession, setCallSession] = useState<ActiveCallSession | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOff, setIsCameraOff] = useState(false);
+  const [facingMode, setFacingMode] = useState<CameraFacingMode>('user');
+  const [flippingCamera, setFlippingCamera] = useState(false);
   const [peerMuted, setPeerMuted] = useState(false);
   const [peerCameraOff, setPeerCameraOff] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -104,6 +116,16 @@ export function useWebRTCCall({
   const ringToneTimerRef = useRef<number | null>(null);
   const elapsedRef = useRef<number>(0);
   elapsedRef.current = elapsedSeconds;
+  const loggedCallIdsRef = useRef<Set<string>>(new Set());
+
+  const emitCallLogOnce = useCallback(
+    (callId: string, event: CallLogEvent) => {
+      if (!onLogCallEvent || loggedCallIdsRef.current.has(callId)) return;
+      loggedCallIdsRef.current.add(callId);
+      void onLogCallEvent(event);
+    },
+    [onLogCallEvent]
+  );
 
   const stopRingTone = useCallback(() => {
     if (ringToneTimerRef.current !== null) {
@@ -187,6 +209,8 @@ export function useWebRTCCall({
     setCallSession(null);
     setIsMuted(false);
     setIsCameraOff(false);
+    setFacingMode('user');
+    setFlippingCamera(false);
     setPeerMuted(false);
     setPeerCameraOff(false);
     setElapsedSeconds(0);
@@ -264,8 +288,17 @@ export function useWebRTCCall({
             prev ? { ...prev, status: 'connected' } : prev
           );
         } else if (state === 'failed' || state === 'disconnected' || state === 'closed') {
-          if (sessionRef.current) {
+          const current = sessionRef.current;
+          if (current) {
             const duration = elapsedRef.current;
+            if (current.isCaller && duration > 0) {
+              emitCallLogOnce(current.callId, {
+                conversationId: current.conversationId,
+                callType: current.callType,
+                outcome: 'completed',
+                durationSeconds: duration,
+              });
+            }
             cleanupCall();
             onNotify(
               duration > 0
@@ -280,7 +313,7 @@ export function useWebRTCCall({
       pcRef.current = pc;
       return pc;
     },
-    [currentUserId, stopRingTone, cleanupCall, onNotify]
+    [currentUserId, stopRingTone, cleanupCall, onNotify, emitCallLogOnce]
   );
 
   const attachRoomListeners = useCallback(
@@ -367,19 +400,46 @@ export function useWebRTCCall({
         })
         .on('broadcast', { event: 'call-decline' }, ({ payload }) => {
           if (payload?.senderId === currentUserId) return;
-          const peerName = sessionRef.current?.peer.full_name || 'User';
+          const current = sessionRef.current;
+          const peerName = current?.peer.full_name || 'User';
+          if (current && current.isCaller) {
+            emitCallLogOnce(current.callId, {
+              conversationId: current.conversationId,
+              callType: current.callType,
+              outcome: 'declined',
+              durationSeconds: 0,
+            });
+          }
           cleanupCall();
           onNotify(`${peerName} declined the call.`, 'info');
         })
         .on('broadcast', { event: 'call-busy' }, ({ payload }) => {
           if (payload?.senderId === currentUserId) return;
-          const peerName = sessionRef.current?.peer.full_name || 'User';
+          const current = sessionRef.current;
+          const peerName = current?.peer.full_name || 'User';
+          if (current && current.isCaller) {
+            emitCallLogOnce(current.callId, {
+              conversationId: current.conversationId,
+              callType: current.callType,
+              outcome: 'missed',
+              durationSeconds: 0,
+            });
+          }
           cleanupCall();
           onNotify(`${peerName} is on another call.`, 'info');
         })
         .on('broadcast', { event: 'call-end' }, ({ payload }) => {
           if (payload?.senderId === currentUserId) return;
+          const current = sessionRef.current;
           const duration = elapsedRef.current;
+          if (current && !payload?.loggedByPeer && current.isCaller) {
+            emitCallLogOnce(current.callId, {
+              conversationId: current.conversationId,
+              callType: current.callType,
+              outcome: duration > 0 ? 'completed' : 'missed',
+              durationSeconds: duration,
+            });
+          }
           cleanupCall();
           onNotify(
             duration > 0 ? `Call ended · ${formatDuration(duration)}` : 'Call ended.',
@@ -387,7 +447,15 @@ export function useWebRTCCall({
           );
         });
     },
-    [currentUserId, stopRingTone, createPeerConnection, flushPendingIce, cleanupCall, onNotify]
+    [
+      currentUserId,
+      stopRingTone,
+      createPeerConnection,
+      flushPendingIce,
+      cleanupCall,
+      onNotify,
+      emitCallLogOnce,
+    ]
   );
 
   // Personal Call Inbox Channel (receives incoming call invites & cancellations)
@@ -522,6 +590,12 @@ export function useWebRTCCall({
 
         ringTimeoutRef.current = window.setTimeout(() => {
           if (sessionRef.current?.callId === callId && sessionRef.current.status === 'calling') {
+            emitCallLogOnce(callId, {
+              conversationId: params.conversationId,
+              callType: params.callType,
+              outcome: 'missed',
+              durationSeconds: 0,
+            });
             void sendOneShotBroadcast(`buzzchat_calls_${params.peer.id}`, 'call-cancel', {
               callId,
               senderId: currentUserId,
@@ -545,6 +619,7 @@ export function useWebRTCCall({
       startRingTone,
       cleanupCall,
       onNotify,
+      emitCallLogOnce,
     ]
   );
 
@@ -610,24 +685,43 @@ export function useWebRTCCall({
     const duration = elapsedRef.current;
     const roomChannel = roomChannelRef.current;
 
-    if (current.status === 'calling') {
+    let loggedByUs = false;
+    if (current.status === 'calling' && current.isCaller) {
+      emitCallLogOnce(current.callId, {
+        conversationId: current.conversationId,
+        callType: current.callType,
+        outcome: 'missed',
+        durationSeconds: 0,
+      });
+      loggedByUs = true;
       void sendOneShotBroadcast(`buzzchat_calls_${current.peer.id}`, 'call-cancel', {
         callId: current.callId,
         senderId: currentUserId,
       });
-    } else if (roomChannel) {
-      await roomChannel.send({
-        type: 'broadcast',
-        event: 'call-end',
-        payload: { senderId: currentUserId },
-      });
+    } else {
+      if (duration > 0 || current.isCaller) {
+        emitCallLogOnce(current.callId, {
+          conversationId: current.conversationId,
+          callType: current.callType,
+          outcome: duration > 0 ? 'completed' : 'missed',
+          durationSeconds: duration,
+        });
+        loggedByUs = true;
+      }
+      if (roomChannel) {
+        await roomChannel.send({
+          type: 'broadcast',
+          event: 'call-end',
+          payload: { senderId: currentUserId, loggedByPeer: loggedByUs },
+        });
+      }
     }
 
     cleanupCall();
     if (duration > 0) {
       onNotify(`Call ended · ${formatDuration(duration)}`, 'info');
     }
-  }, [currentUserId, cleanupCall, onNotify]);
+  }, [currentUserId, cleanupCall, onNotify, emitCallLogOnce]);
 
   const toggleMute = useCallback(() => {
     const stream = localStreamRef.current;
@@ -665,12 +759,99 @@ export function useWebRTCCall({
     }
   }, [isCameraOff, currentUserId]);
 
+  const flipCamera = useCallback(async () => {
+    const stream = localStreamRef.current;
+    const current = sessionRef.current;
+    if (!stream || !current || current.callType !== 'video' || flippingCamera) return;
+    if (!navigator.mediaDevices?.getUserMedia) return;
+
+    setFlippingCamera(true);
+    const nextFacing: CameraFacingMode = facingMode === 'user' ? 'environment' : 'user';
+    const currentVideoTrack = stream.getVideoTracks()[0];
+    const currentDeviceId = currentVideoTrack?.getSettings?.().deviceId;
+
+    try {
+      let newVideoStream: MediaStream | null = null;
+      try {
+        // First try exact facingMode (reliably switches front <-> back on mobile)
+        newVideoStream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { exact: nextFacing },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        });
+      } catch {
+        // Fallback: cycle available videoinput devices (works on multi-camera laptops/tablets)
+        const devices = (await navigator.mediaDevices.enumerateDevices()).filter(
+          (d) => d.kind === 'videoinput'
+        );
+        const alternate = devices.find((d) => d.deviceId && d.deviceId !== currentDeviceId);
+        if (alternate) {
+          newVideoStream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              deviceId: { exact: alternate.deviceId },
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
+            audio: false,
+          });
+        } else {
+          throw new Error('No secondary camera was found on this device.');
+        }
+      }
+
+      const newTrack = newVideoStream.getVideoTracks()[0];
+      if (!newTrack) {
+        throw new Error('Could not activate the other camera.');
+      }
+
+      // Seamlessly swap outgoing track on active RTCPeerConnection without dropping the call
+      const pc = pcRef.current;
+      if (pc) {
+        const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
+        if (videoSender) {
+          await videoSender.replaceTrack(newTrack);
+        }
+      }
+
+      if (currentVideoTrack) {
+        stream.removeTrack(currentVideoTrack);
+        currentVideoTrack.stop();
+      }
+      stream.addTrack(newTrack);
+
+      const updatedStream = new MediaStream(stream.getTracks());
+      localStreamRef.current = updatedStream;
+      setLocalStream(updatedStream);
+      setFacingMode(nextFacing);
+      setIsCameraOff(false);
+      if (roomChannelRef.current) {
+        void roomChannelRef.current.send({
+          type: 'broadcast',
+          event: 'media-state',
+          payload: { senderId: currentUserId, cameraOff: false },
+        });
+      }
+    } catch (err: unknown) {
+      onNotify(
+        err instanceof Error ? err.message : 'Unable to switch camera.',
+        'error'
+      );
+    } finally {
+      setFlippingCamera(false);
+    }
+  }, [facingMode, flippingCamera, currentUserId, onNotify]);
+
   return {
     callSession,
     localStream,
     remoteStream,
     isMuted,
     isCameraOff,
+    facingMode,
+    flippingCamera,
     peerMuted,
     peerCameraOff,
     formattedDuration: formatDuration(elapsedSeconds),
@@ -680,5 +861,6 @@ export function useWebRTCCall({
     endCall,
     toggleMute,
     toggleCamera,
+    flipCamera,
   };
 }

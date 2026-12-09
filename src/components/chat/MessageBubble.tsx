@@ -5,12 +5,20 @@ import {
   Download,
   FileText,
   Pencil,
+  Phone,
+  PhoneOff,
   Reply,
   SmilePlus,
   Trash2,
+  Video,
   X,
 } from 'lucide-react';
 import { formatFileSize, formatMessageTime, isSafeUrl } from '../../utils/formatters';
+import {
+  formatCallDurationShort,
+  formatCallLogPreview,
+  parseCallLogMessage,
+} from '../../utils/callHelpers';
 import { storageService } from '../../services/storageService';
 import type { Attachment, Message, MessageReaction } from '../../types/chat';
 
@@ -30,6 +38,7 @@ interface MessageBubbleProps {
   onToggleReaction: (messageId: string, emoji: string, alreadyReacted: boolean) => void;
   onOpenAttachment: (attachment: Attachment, message: Message) => void;
   onJumpToMessage: (messageId: string) => void;
+  onCallBack?: (callType: 'audio' | 'video') => void;
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = ({
@@ -46,6 +55,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onToggleReaction,
   onOpenAttachment,
   onJumpToMessage,
+  onCallBack,
 }) => {
   const [editing, setEditing] = useState(false);
   const [editDraft, setEditDraft] = useState(message.content);
@@ -62,6 +72,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   }, [showReactionPicker]);
 
   const isDeleted = Boolean(message.deleted_at);
+  const callLog = useMemo(
+    () => (isDeleted ? null : parseCallLogMessage(message.content)),
+    [isDeleted, message.content]
+  );
 
   const groupedReactions = useMemo(() => {
     // Enforce at most 1 reaction per user (keep the newest if older rows exist)
@@ -173,14 +187,77 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               <span className="mt-0.5 block truncate opacity-80">
                 {message.reply_to.deleted_at
                   ? 'Message deleted'
-                  : message.reply_to.content || 'Attachment'}
+                  : formatCallLogPreview(message.reply_to.content) ||
+                    message.reply_to.content ||
+                    'Attachment'}
               </span>
             </button>
           )}
 
-          {/* Deleted Tombstone */}
+          {/* Deleted Tombstone or WhatsApp-style Call Event Card */}
           {isDeleted ? (
             <p className="text-sm italic opacity-75">This message was deleted.</p>
+          ) : callLog ? (
+            <div className="flex items-center gap-3 min-w-[200px] sm:min-w-[230px]">
+              <div
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+                  callLog.outcome === 'missed' || callLog.outcome === 'declined'
+                    ? 'bg-[#B83B32]/20 text-[#E06C65]'
+                    : isOwn
+                      ? 'bg-[#F5F0E5]/15 text-[#A7C496]'
+                      : 'bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]'
+                }`}
+              >
+                {callLog.outcome === 'missed' || callLog.outcome === 'declined' ? (
+                  <PhoneOff className="h-4.5 w-4.5" />
+                ) : callLog.callType === 'video' ? (
+                  <Video className="h-4.5 w-4.5" />
+                ) : (
+                  <Phone className="h-4.5 w-4.5" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold leading-tight">
+                  {callLog.outcome === 'missed'
+                    ? isOwn
+                      ? `No answer · ${callLog.callType === 'video' ? 'Video' : 'Voice'} call`
+                      : `Missed ${callLog.callType === 'video' ? 'video' : 'voice'} call`
+                    : callLog.outcome === 'declined'
+                      ? `Declined ${callLog.callType === 'video' ? 'video' : 'voice'} call`
+                      : callLog.callType === 'video'
+                        ? 'Video call'
+                        : 'Voice call'}
+                </p>
+                <p
+                  className={`mt-0.5 text-xs tabular-nums ${
+                    isOwn ? 'text-[#E9E2D0]/75' : 'text-[var(--cf-muted)]'
+                  }`}
+                >
+                  {callLog.outcome === 'completed' && callLog.durationSeconds > 0
+                    ? formatCallDurationShort(callLog.durationSeconds)
+                    : 'Tap to call back'}
+                </p>
+              </div>
+              {onCallBack && !isGroup && (
+                <button
+                  type="button"
+                  onClick={() => onCallBack(callLog.callType)}
+                  title={`Call back (${callLog.callType})`}
+                  aria-label={`Call back (${callLog.callType})`}
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
+                    isOwn
+                      ? 'bg-[#F5F0E5]/15 text-[#F5F0E5] hover:bg-[#F5F0E5]/25'
+                      : 'bg-[var(--cf-canvas)] text-[var(--cf-accent)] hover:bg-[var(--cf-surface-hover)]'
+                  }`}
+                >
+                  {callLog.callType === 'video' ? (
+                    <Video className="h-3.5 w-3.5" />
+                  ) : (
+                    <Phone className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              )}
+            </div>
           ) : editing ? (
             <form onSubmit={handleSaveEdit} className="space-y-2 w-full min-w-[200px] sm:min-w-[240px]">
               <textarea
@@ -324,7 +401,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         {/* Hover / Touch Actions Bar */}
         {!editing && !message.optimistic_status && (
           <div className="relative flex shrink-0 items-center gap-0.5 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-            {!isDeleted && (
+            {!isDeleted && !callLog && (
               <>
                 <button
                   type="button"

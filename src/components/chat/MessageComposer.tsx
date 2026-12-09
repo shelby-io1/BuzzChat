@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FileText, Image as ImageIcon, Paperclip, Send, Smile, X } from 'lucide-react';
+import { Camera, FileText, Image as ImageIcon, Paperclip, Send, Smile, X } from 'lucide-react';
 import { formatFileSize } from '../../utils/formatters';
+import { formatCallLogPreview } from '../../utils/callHelpers';
+import { CameraCaptureModal } from '../modals/CameraCaptureModal';
 import type { Message } from '../../types/chat';
 
 const COMPOSER_EMOJIS = [
@@ -35,6 +37,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
   const [stagedFile, setStagedFile] = useState<File | null>(null);
   const [stagedPreviewUrl, setStagedPreviewUrl] = useState<string | null>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -108,7 +111,9 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
             <p className="mt-0.5 truncate text-[var(--cf-muted)]">
               {replyingTo.deleted_at
                 ? 'Message deleted'
-                : replyingTo.content || 'Attachment'}
+                : formatCallLogPreview(replyingTo.content) ||
+                  replyingTo.content ||
+                  'Attachment'}
             </p>
           </div>
           <button
@@ -172,6 +177,16 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
 
           {allowAttachments && (
             <>
+              <button
+                type="button"
+                onClick={() => setCameraOpen(true)}
+                aria-label="Open camera"
+                title="Take photo"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
+              >
+                <Camera className="h-4.5 w-4.5" />
+              </button>
+
               <button
                 type="button"
                 onClick={() => imageInputRef.current?.click()}
@@ -252,6 +267,16 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
           <span className="hidden sm:inline">{submitLabel}</span>
         </button>
       </form>
+
+      {allowAttachments && (
+        <CameraCaptureModal
+          open={cameraOpen}
+          onClose={() => setCameraOpen(false)}
+          onCaptureSend={async ({ file, caption }) => {
+            await onSend({ content: caption, file });
+          }}
+        />
+      )}
     </div>
   );
 };

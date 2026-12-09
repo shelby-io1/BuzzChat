@@ -4,11 +4,12 @@ import {
   MicOff,
   Phone,
   PhoneOff,
+  RefreshCw,
   Video,
   VideoOff,
 } from 'lucide-react';
 import { Avatar } from '../ui/Avatar';
-import type { ActiveCallSession } from '../../hooks/useWebRTCCall';
+import type { ActiveCallSession, CameraFacingMode } from '../../hooks/useWebRTCCall';
 
 interface CallModalProps {
   session: ActiveCallSession | null;
@@ -16,6 +17,8 @@ interface CallModalProps {
   remoteStream: MediaStream | null;
   isMuted: boolean;
   isCameraOff: boolean;
+  facingMode: CameraFacingMode;
+  flippingCamera: boolean;
   peerMuted: boolean;
   peerCameraOff: boolean;
   formattedDuration: string;
@@ -24,6 +27,7 @@ interface CallModalProps {
   onEnd: () => Promise<void>;
   onToggleMute: () => void;
   onToggleCamera: () => void;
+  onFlipCamera: () => Promise<void>;
 }
 
 export const CallModal: React.FC<CallModalProps> = ({
@@ -32,6 +36,8 @@ export const CallModal: React.FC<CallModalProps> = ({
   remoteStream,
   isMuted,
   isCameraOff,
+  facingMode,
+  flippingCamera,
   peerMuted,
   peerCameraOff,
   formattedDuration,
@@ -40,6 +46,7 @@ export const CallModal: React.FC<CallModalProps> = ({
   onEnd,
   onToggleMute,
   onToggleCamera,
+  onFlipCamera,
 }) => {
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
@@ -199,7 +206,9 @@ export const CallModal: React.FC<CallModalProps> = ({
                   autoPlay
                   playsInline
                   muted
-                  className="h-full w-full -scale-x-100 object-cover"
+                  className={`h-full w-full object-cover ${
+                    facingMode === 'user' ? '-scale-x-100' : ''
+                  }`}
                 />
               ) : (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-[11px] text-[#A6A17F]">
@@ -238,6 +247,17 @@ export const CallModal: React.FC<CallModalProps> = ({
               }`}
             >
               {isCameraOff ? <VideoOff className="h-5 w-5" /> : <Video className="h-5 w-5" />}
+            </button>
+
+            <button
+              type="button"
+              disabled={flippingCamera}
+              onClick={() => void onFlipCamera()}
+              title={facingMode === 'user' ? 'Switch to back camera' : 'Switch to front camera'}
+              aria-label="Flip camera"
+              className="flex h-12 w-12 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`h-5 w-5 ${flippingCamera ? 'animate-spin' : ''}`} />
             </button>
 
             <button
