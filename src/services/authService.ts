@@ -42,21 +42,61 @@ export const authService = {
     return data;
   },
 
-  async signIn(email: string, password: string) {
+  async resolveLoginEmail(identifier: string): Promise<string> {
+    const trimmed = identifier.trim();
+    if (!trimmed) {
+      throw new Error('Please enter your email address or username.');
+    }
+
+    // Standard email address (contains @ after the first character)
+    if (trimmed.includes('@') && !trimmed.startsWith('@')) {
+      return trimmed.toLowerCase();
+    }
+
+    const cleanUsername = trimmed.replace(/^@+/, '').toLowerCase();
+    if (cleanUsername.length < 2) {
+      throw new Error('Invalid login credentials.');
+    }
+
     const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('resolve_login_email', {
+      p_identifier: cleanUsername,
+    });
+
+    if (error) {
+      const code = (error as { code?: string }).code;
+      if (code === 'PGRST202' || code === '42883') {
+        throw new Error(
+          'Username login requires the latest Supabase SQL function. Please sign in with your email for now.'
+        );
+      }
+      throw error;
+    }
+
+    if (!data || typeof data !== 'string') {
+      throw new Error('Invalid login credentials.');
+    }
+
+    return data.trim().toLowerCase();
+  },
+
+  async signIn(identifier: string, password: string) {
+    const supabase = getSupabaseClient();
+    const resolvedEmail = await this.resolveLoginEmail(identifier);
     const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim().toLowerCase(),
+      email: resolvedEmail,
       password,
     });
     if (error) throw error;
     return data;
   },
 
-  async resendVerificationEmail(email: string) {
+  async resendVerificationEmail(identifier: string) {
     const supabase = getSupabaseClient();
+    const resolvedEmail = await this.resolveLoginEmail(identifier);
     const { error } = await supabase.auth.resend({
       type: 'signup',
-      email: email.trim().toLowerCase(),
+      email: resolvedEmail,
       options: {
         emailRedirectTo: `${window.location.origin}/login`,
       },

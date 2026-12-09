@@ -109,6 +109,7 @@ export function useWebRTCCall({
   sessionRef.current = callSession;
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  const videoSenderRef = useRef<RTCRtpSender | null>(null);
   const roomChannelRef = useRef<RealtimeChannel | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
@@ -195,6 +196,7 @@ export function useWebRTCCall({
       pcRef.current.close();
       pcRef.current = null;
     }
+    videoSenderRef.current = null;
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach((track) => track.stop());
       localStreamRef.current = null;
@@ -246,7 +248,10 @@ export function useWebRTCCall({
       setRemoteStream(inbound);
 
       stream.getTracks().forEach((track) => {
-        pc.addTrack(track, stream);
+        const sender = pc.addTrack(track, stream);
+        if (track.kind === 'video') {
+          videoSenderRef.current = sender;
+        }
       });
 
       pc.ontrack = (event) => {
@@ -766,66 +771,116 @@ export function useWebRTCCall({
     if (!navigator.mediaDevices?.getUserMedia) return;
 
     setFlippingCamera(true);
-    const nextFacing: CameraFacingMode = facingMode === 'user' ? 'environment' : 'user';
+    const prevFacing = facingMode;
+    const nextFacing: CameraFacingMode = prevFacing === 'user' ? 'environment' : 'user';
     const currentVideoTrack = stream.getVideoTracks()[0];
     const currentDeviceId = currentVideoTrack?.getSettings?.().deviceId;
 
+    // Inspect available video devices BEFORE stopping the active track so labels/IDs are populated
+    let alternateDeviceId: string | undefined;
     try {
-      let newVideoStream: MediaStream | null = null;
+      const devices = (await navigator.mediaDevices.enumerateDevices()).filter(
+        (d) => d.kind === 'videoinput'
+      );
+      if (devices.length > 1) {
+        const targetRegex =
+          nextFacing === 'environment'
+            ? /back|rear|environment/i
+            : /front|user|facetime|selfie/i;
+        const matched =
+          devices.find(
+            (d) => d.deviceId !== currentDeviceId && targetRegex.test(d.label)
+          ) ?? devices.find((d) => d.deviceId && d.deviceId !== currentDeviceId);
+        alternateDeviceId = matched?.deviceId;
+      }
+    } catch {
+      // Ignore enumerateDevices failure; facingMode constraints will still run
+    }
+
+    // Locate the RTCRtpSender BEFORE stopping the track so replaceTrack always finds it
+    const pc = pcRef.current;
+    const videoSender =
+      videoSenderRef.current ??
+      pc?.getSenders().find((s) => s.track?.kind === 'video') ??
+      pc
+        ?.getTransceivers()
+        .find((t) => t.receiver.track?.kind === 'video' || t.sender.track?.kind === 'video')
+        ?.sender ??
+      null;
+
+    // IMPORTANT on iOS Safari & Android Chrome: mobile hardware cannot open two cameras
+    // at the same time — we MUST stop the active video track before requesting the other camera.
+    if (currentVideoTrack) {
+      stream.removeTrack(currentVideoTrack);
+      currentVideoTrack.stop();
+    }
+
+    const acquireTrack = async (
+      constraints: MediaTrackConstraints
+    ): Promise<MediaStream | null> => {
       try {
-        // First try exact facingMode (reliably switches front <-> back on mobile)
-        newVideoStream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { exact: nextFacing },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
+        return await navigator.mediaDevices.getUserMedia({
+          video: constraints,
           audio: false,
         });
       } catch {
-        // Fallback: cycle available videoinput devices (works on multi-camera laptops/tablets)
-        const devices = (await navigator.mediaDevices.enumerateDevices()).filter(
-          (d) => d.kind === 'videoinput'
-        );
-        const alternate = devices.find((d) => d.deviceId && d.deviceId !== currentDeviceId);
-        if (alternate) {
-          newVideoStream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              deviceId: { exact: alternate.deviceId },
+        return null;
+      }
+    };
+
+    try {
+      let newVideoStream: MediaStream | null =
+        (await acquireTrack({
+          facingMode: { exact: nextFacing },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        })) ??
+        (alternateDeviceId
+          ? await acquireTrack({
+              deviceId: { exact: alternateDeviceId },
               width: { ideal: 1280 },
               height: { ideal: 720 },
-            },
-            audio: false,
-          });
-        } else {
-          throw new Error('No secondary camera was found on this device.');
-        }
+            })
+          : null) ??
+        (await acquireTrack({
+          facingMode: nextFacing,
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        }));
+
+      let resolvedFacing: CameraFacingMode = nextFacing;
+
+      // If switching failed (e.g. single-camera laptop), restore the previous camera gracefully
+      if (!newVideoStream) {
+        newVideoStream =
+          (await acquireTrack({
+            facingMode: prevFacing,
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          })) ?? (await acquireTrack({ width: { ideal: 1280 }, height: { ideal: 720 } }));
+        resolvedFacing = prevFacing;
+        onNotify('Only one camera is available on this device.', 'info');
       }
 
-      const newTrack = newVideoStream.getVideoTracks()[0];
+      const newTrack = newVideoStream?.getVideoTracks()[0];
       if (!newTrack) {
-        throw new Error('Could not activate the other camera.');
+        throw new Error('Could not activate camera.');
       }
 
-      // Seamlessly swap outgoing track on active RTCPeerConnection without dropping the call
-      const pc = pcRef.current;
-      if (pc) {
-        const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
-        if (videoSender) {
-          await videoSender.replaceTrack(newTrack);
-        }
+      const detectedFacing = newTrack.getSettings?.().facingMode;
+      if (detectedFacing === 'user' || detectedFacing === 'environment') {
+        resolvedFacing = detectedFacing;
       }
 
-      if (currentVideoTrack) {
-        stream.removeTrack(currentVideoTrack);
-        currentVideoTrack.stop();
+      if (videoSender) {
+        await videoSender.replaceTrack(newTrack);
+        videoSenderRef.current = videoSender;
       }
-      stream.addTrack(newTrack);
 
-      const updatedStream = new MediaStream(stream.getTracks());
+      const updatedStream = new MediaStream([...stream.getAudioTracks(), newTrack]);
       localStreamRef.current = updatedStream;
       setLocalStream(updatedStream);
-      setFacingMode(nextFacing);
+      setFacingMode(resolvedFacing);
       setIsCameraOff(false);
       if (roomChannelRef.current) {
         void roomChannelRef.current.send({

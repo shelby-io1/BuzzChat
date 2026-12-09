@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Lock, Mail, Moon, Sun, ArrowRight } from 'lucide-react';
+import { Eye, EyeOff, Lock, User, Moon, Sun, ArrowRight } from 'lucide-react';
 import { authService } from '../services/authService';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -13,7 +13,7 @@ export const LoginPage: React.FC = () => {
   const { showToast } = useToast();
   const navigate = useNavigate();
 
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -30,14 +30,14 @@ export const LoginPage: React.FC = () => {
     setError(null);
     setNeedsVerification(false);
 
-    if (!email.trim() || !password) {
-      setError('Please enter both your email address and password.');
+    if (!identifier.trim() || !password) {
+      setError('Please enter both your email or username and password.');
       return;
     }
 
     setSubmitting(true);
     try {
-      await authService.signIn(email, password);
+      await authService.signIn(identifier, password);
       showToast('Signed in to BuzzChat.', 'success');
       navigate('/app', { replace: true });
     } catch (err: unknown) {
@@ -54,10 +54,10 @@ export const LoginPage: React.FC = () => {
   };
 
   const handleResendVerification = async () => {
-    if (!email.trim()) return;
+    if (!identifier.trim()) return;
     setResending(true);
     try {
-      await authService.resendVerificationEmail(email);
+      await authService.resendVerificationEmail(identifier);
       showToast('Confirmation email sent. Check your inbox.', 'success');
     } catch (err: unknown) {
       showToast(
@@ -119,7 +119,7 @@ export const LoginPage: React.FC = () => {
             Sign in to your workspace
           </h2>
           <p className="mt-1.5 text-sm text-[var(--cf-muted)]">
-            Enter your verified email and password to continue.
+            Enter your email address or username and password to continue.
           </p>
 
           {error && (
@@ -144,21 +144,23 @@ export const LoginPage: React.FC = () => {
           <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
             <div>
               <label
-                htmlFor="login-email"
+                htmlFor="login-identifier"
                 className="block text-xs font-medium text-[var(--cf-ink)]"
               >
-                Email address
+                Email or username
               </label>
               <div className="relative mt-1.5">
-                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cf-muted)]" />
+                <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cf-muted)]" />
                 <input
-                  id="login-email"
-                  type="email"
-                  autoComplete="email"
+                  id="login-identifier"
+                  type="text"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
                   required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@example.com"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder="name@example.com or @username"
                   className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] py-2.5 pl-10 pr-3.5 text-sm text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--cf-accent)]"
                 />
               </div>

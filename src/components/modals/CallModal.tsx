@@ -55,15 +55,18 @@ export const CallModal: React.FC<CallModalProps> = ({
   useEffect(() => {
     if (localVideoRef.current && localStream) {
       localVideoRef.current.srcObject = localStream;
+      void localVideoRef.current.play().catch(() => undefined);
     }
-  }, [localStream, session?.status, isCameraOff]);
+  }, [localStream, session?.status, isCameraOff, facingMode]);
 
   useEffect(() => {
     if (remoteVideoRef.current && remoteStream) {
       remoteVideoRef.current.srcObject = remoteStream;
+      void remoteVideoRef.current.play().catch(() => undefined);
     }
     if (remoteAudioRef.current && remoteStream) {
       remoteAudioRef.current.srcObject = remoteStream;
+      void remoteAudioRef.current.play().catch(() => undefined);
     }
   }, [remoteStream, session?.status, session?.callType]);
 

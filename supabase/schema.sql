@@ -1041,6 +1041,21 @@ as $$
   );
 $$;
 
+-- RESOLVE LOGIN EMAIL BY USERNAME (Allows signing in with username or email)
+create or replace function public.resolve_login_email(p_identifier text)
+returns text
+language sql
+security definer
+stable
+set search_path = public, auth
+as $$
+  select coalesce(p.email, u.email)
+  from public.profiles p
+  left join auth.users u on u.id = p.id
+  where lower(p.username) = lower(trim(regexp_replace(coalesce(p_identifier, ''), '^@+', '')))
+  limit 1;
+$$;
+
 -- PRIVACY-AWARE DIRECTORY SEARCH
 -- Matches exact @username, or partial full_name only when the target user opted in via user_settings.allow_search_by_name.
 create or replace function public.search_directory_users(p_query text)
@@ -1095,5 +1110,6 @@ grant execute on function public.accept_conversation_request(uuid) to authentica
 grant execute on function public.decline_conversation_request(uuid) to authenticated;
 grant execute on function public.mark_pending_messages_delivered() to authenticated;
 grant execute on function public.is_username_available(text) to anon, authenticated;
+grant execute on function public.resolve_login_email(text) to anon, authenticated;
 grant execute on function public.search_directory_users(text) to authenticated;
 
