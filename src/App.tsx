@@ -41,6 +41,30 @@ export default function App() {
                     }
                   />
                   <Route
+                    path="/app/calls"
+                    element={
+                      <ProtectedRoute>
+                        <WorkspacePage initialTab="calls" />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/app/status"
+                    element={
+                      <ProtectedRoute>
+                        <WorkspacePage initialTab="status" />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/app/search"
+                    element={
+                      <ProtectedRoute>
+                        <WorkspacePage initialTab="search" />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
                     path="/app/archived"
                     element={
                       <ProtectedRoute>
@@ -50,17 +74,16 @@ export default function App() {
                   />
                   <Route
                     path="/app/contacts"
-                    element={
-                      <ProtectedRoute>
-                        <WorkspacePage initialTab="contacts" />
-                      </ProtectedRoute>
-                    }
+                    element={<Navigate to="/app/search" replace />}
                   />
                   <Route
                     path="/app/profile"
                     element={
                       <ProtectedRoute>
-                        <WorkspacePage initialTab="profile" />
+                        <WorkspacePage
+                          initialTab="profile"
+                          initialProfileSection="profile"
+                        />
                       </ProtectedRoute>
                     }
                   />
@@ -68,7 +91,10 @@ export default function App() {
                     path="/app/settings"
                     element={
                       <ProtectedRoute>
-                        <WorkspacePage initialTab="settings" />
+                        <WorkspacePage
+                          initialTab="profile"
+                          initialProfileSection="settings"
+                        />
                       </ProtectedRoute>
                     }
                   />

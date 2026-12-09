@@ -1,13 +1,14 @@
 import React from 'react';
 import {
   Archive,
+  CircleDot,
   LogOut,
   MessageSquare,
   Moon,
-  Settings,
+  Phone,
+  Search,
   Sun,
   UserCircle2,
-  Users,
 } from 'lucide-react';
 import { useTheme } from '../../contexts/ThemeContext';
 import { Avatar } from '../ui/Avatar';
@@ -36,14 +37,16 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
   const navItems: Array<{
     id: RailTab;
     label: string;
+    mobileLabel: string;
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
   }> = [
-    { id: 'chats', label: 'Chats', icon: MessageSquare, badge: totalUnread },
-    { id: 'contacts', label: 'Contacts', icon: Users },
-    { id: 'archived', label: 'Archived', icon: Archive },
-    { id: 'profile', label: 'Profile', icon: UserCircle2 },
-    { id: 'settings', label: 'Settings', icon: Settings },
+    { id: 'chats', label: 'Chats', mobileLabel: 'Chats', icon: MessageSquare, badge: totalUnread },
+    { id: 'calls', label: 'Calls', mobileLabel: 'Calls', icon: Phone },
+    { id: 'status', label: 'Status', mobileLabel: 'Status', icon: CircleDot },
+    { id: 'search', label: 'Search', mobileLabel: 'Search', icon: Search },
+    { id: 'archived', label: 'Archived', mobileLabel: 'Archive', icon: Archive },
+    { id: 'profile', label: 'Profile & Settings', mobileLabel: 'Profile', icon: UserCircle2 },
   ];
 
   return (
@@ -151,21 +154,21 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
               onClick={() => onSelectTab(item.id)}
               aria-label={item.label}
               aria-current={active ? 'page' : undefined}
-              className={`relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] transition-colors ${
+              className={`relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10px] transition-colors ${
                 active
                   ? 'bg-[var(--cf-rail-hover)] text-[#F5F0E5] font-medium'
                   : 'text-[#E9E2D0]/75 hover:text-[#F5F0E5]'
               }`}
             >
               <div className="relative flex items-center justify-center">
-                <Icon className="h-4.5 w-4.5" />
+                <Icon className="h-4 w-4" />
                 {typeof item.badge === 'number' && item.badge > 0 && (
                   <span className="tabular-nums absolute -right-3 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#E9E2D0] px-1 text-[10px] font-semibold text-[#282B25]">
                     {item.badge > 99 ? '99+' : item.badge}
                   </span>
                 )}
               </div>
-              <span className="max-w-full truncate">{item.label}</span>
+              <span className="max-w-full truncate">{item.mobileLabel}</span>
             </button>
           );
         })}

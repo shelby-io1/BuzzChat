@@ -114,4 +114,24 @@ export interface Conversation {
   unread_count: number;
 }
 
-export type RailTab = 'chats' | 'contacts' | 'archived' | 'profile' | 'settings';
+export interface StatusView {
+  status_id: string;
+  viewer_id: string;
+  viewed_at: string;
+  viewer?: Profile;
+}
+
+export interface UserStatus {
+  id: string;
+  user_id: string;
+  media_type: 'text' | 'image';
+  content: string;
+  media_url: string | null;
+  bg_color: string;
+  created_at: string;
+  expires_at: string;
+  author?: Profile;
+  views?: StatusView[];
+}
+
+export type RailTab = 'chats' | 'calls' | 'status' | 'search' | 'archived' | 'profile';

@@ -8,9 +8,13 @@ import type { ThemePreference } from '../../types/chat';
 
 interface SettingsPaneProps {
   onSignOutRequest: () => void;
+  embedded?: boolean;
 }
 
-export const SettingsPane: React.FC<SettingsPaneProps> = ({ onSignOutRequest }) => {
+export const SettingsPane: React.FC<SettingsPaneProps> = ({
+  onSignOutRequest,
+  embedded = false,
+}) => {
   const { settings, updateUserSettings } = useAuth();
   const { preference, setThemePreference } = useTheme();
   const { showToast } = useToast();
@@ -79,14 +83,16 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({ onSignOutRequest }) 
 
   return (
     <div className="flex h-full flex-col bg-[var(--cf-surface)]">
-      <div className="border-b border-[var(--cf-border)] px-4 py-3.5">
-        <h1 className="font-serif-editorial text-xl font-semibold text-[var(--cf-ink)]">
-          Settings
-        </h1>
-        <p className="mt-0.5 text-xs text-[var(--cf-muted)]">
-          Appearance, notifications, privacy, and account security
-        </p>
-      </div>
+      {!embedded && (
+        <div className="border-b border-[var(--cf-border)] px-4 py-3.5">
+          <h1 className="font-serif-editorial text-xl font-semibold text-[var(--cf-ink)]">
+            Settings
+          </h1>
+          <p className="mt-0.5 text-xs text-[var(--cf-muted)]">
+            Appearance, notifications, privacy, and account security
+          </p>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto divide-y divide-[var(--cf-border)]">
         {/* Theme */}

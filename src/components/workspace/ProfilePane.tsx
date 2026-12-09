@@ -1,12 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Camera, Check, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertCircle, Camera, Check, QrCode, RefreshCw, Trash2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { authService } from '../../services/authService';
 import { storageService } from '../../services/storageService';
 import { Avatar } from '../ui/Avatar';
+import { SettingsPane } from './SettingsPane';
 
-export const ProfilePane: React.FC = () => {
+interface ProfilePaneProps {
+  initialSection?: 'profile' | 'settings';
+  onSignOutRequest: () => void;
+  onOpenShareHandle: () => void;
+}
+
+export const ProfilePane: React.FC<ProfilePaneProps> = ({
+  initialSection = 'profile',
+  onSignOutRequest,
+  onOpenShareHandle,
+}) => {
   const {
     user,
     profile,
@@ -18,6 +29,7 @@ export const ProfilePane: React.FC = () => {
   const { showToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const [section, setSection] = useState<'profile' | 'settings'>(initialSection);
   const [fullName, setFullName] = useState(profile?.full_name ?? '');
   const [username, setUsername] = useState(profile?.username ?? '');
   const [bio, setBio] = useState(profile?.bio ?? '');
@@ -26,6 +38,10 @@ export const ProfilePane: React.FC = () => {
   const [removeAvatarPending, setRemoveAvatarPending] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
 
   useEffect(() => {
     if (profile) {
@@ -198,15 +214,60 @@ export const ProfilePane: React.FC = () => {
 
   return (
     <div className="flex h-full flex-col bg-[var(--cf-surface)]">
-      <div className="border-b border-[var(--cf-border)] px-4 py-3.5">
-        <h1 className="font-serif-editorial text-xl font-semibold text-[var(--cf-ink)]">
-          Profile
-        </h1>
-        <p className="mt-0.5 text-xs text-[var(--cf-muted)]">
-          Customize how contacts see you in BuzzChat
-        </p>
+      <div className="flex min-h-[65px] items-center justify-between border-b border-[var(--cf-border)] px-4 py-3.5">
+        <div>
+          <h1 className="font-serif-editorial text-xl font-semibold text-[var(--cf-ink)]">
+            Profile
+          </h1>
+          <p className="mt-0.5 text-xs text-[var(--cf-muted)]">
+            Identity, privacy, and app settings
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onOpenShareHandle}
+          title="Share my @username & QR"
+          aria-label="Share my username and QR code"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+        >
+          <QrCode className="h-4 w-4 text-[var(--cf-accent)]" />
+          <span>Share QR</span>
+        </button>
       </div>
 
+      {/* Merged Profile | Settings Tabs */}
+      <div className="border-b border-[var(--cf-border)] px-4 py-2.5">
+        <div className="flex items-center gap-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-1">
+          <button
+            type="button"
+            onClick={() => setSection('profile')}
+            className={`flex-1 rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+              section === 'profile'
+                ? 'bg-[var(--cf-accent)] text-[#F5F0E5]'
+                : 'text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
+            }`}
+          >
+            Profile
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('settings')}
+            className={`flex-1 rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+              section === 'settings'
+                ? 'bg-[var(--cf-accent)] text-[#F5F0E5]'
+                : 'text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
+            }`}
+          >
+            Settings
+          </button>
+        </div>
+      </div>
+
+      {section === 'settings' ? (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <SettingsPane onSignOutRequest={onSignOutRequest} embedded />
+        </div>
+      ) : (
       <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 space-y-5">
         <div className="flex flex-col items-center gap-3 border-b border-[var(--cf-border)] pb-5">
           <div className="relative">
@@ -242,7 +303,7 @@ export const ProfilePane: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
               disabled={saving}
@@ -250,6 +311,14 @@ export const ProfilePane: React.FC = () => {
               className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors disabled:opacity-50"
             >
               {displayedAvatarUrl ? 'Change photo' : 'Upload photo'}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenShareHandle}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--cf-accent)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              <span>Share @username</span>
             </button>
             {displayedAvatarUrl && (
               <button
@@ -346,6 +415,7 @@ export const ProfilePane: React.FC = () => {
           <span>{saving ? 'Saving...' : hasChanges ? 'Save Profile' : 'Profile Saved'}</span>
         </button>
       </form>
+      )}
     </div>
   );
 };

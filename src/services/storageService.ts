@@ -115,6 +115,27 @@ export const storageService = {
     return data.publicUrl;
   },
 
+  async uploadStatusImage(userId: string, file: File): Promise<string> {
+    this.validateFile(file, true);
+    const processed = await downsizeImageFile(file, {
+      maxDimension: 1280,
+      quality: 0.82,
+    });
+    const supabase = getSupabaseClient();
+    const ext = processed.name.split('.').pop()?.toLowerCase() || 'jpg';
+    const contentType = resolveImageMime(processed) ?? 'image/jpeg';
+    const path = `${userId}/status_${Date.now()}.${ext}`;
+
+    const { error } = await supabase.storage
+      .from('avatars')
+      .upload(path, processed, { upsert: true, contentType });
+
+    if (error) throw error;
+
+    const { data } = supabase.storage.from('avatars').getPublicUrl(path);
+    return data.publicUrl;
+  },
+
   async uploadChatAttachment(params: {
     conversationId: string;
     messageId: string;

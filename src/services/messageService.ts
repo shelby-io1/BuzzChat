@@ -361,4 +361,18 @@ export const messageService = {
     if (error) throw error;
     return (data ?? []) as Message[];
   },
+
+  async listCallHistory(limit = 50): Promise<Message[]> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase
+      .from('messages')
+      .select('*, sender:profiles!messages_sender_id_fkey(*)')
+      .is('deleted_at', null)
+      .like('content', '[call:%')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+
+    if (error) throw error;
+    return (data ?? []) as Message[];
+  },
 };

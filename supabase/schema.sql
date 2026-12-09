@@ -158,6 +158,31 @@ create table if not exists public.message_deletions (
 
 create index if not exists idx_message_deletions_user on public.message_deletions (user_id);
 
+-- 11. USER STATUSES (24-hour WhatsApp-style status updates)
+create table if not exists public.user_statuses (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  media_type text not null default 'text' check (media_type in ('text', 'image')),
+  content text not null default '',
+  media_url text,
+  bg_color text not null default '#303D32',
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null default (now() + interval '24 hours')
+);
+
+create index if not exists idx_user_statuses_user_expires
+  on public.user_statuses (user_id, expires_at desc);
+
+-- 12. STATUS VIEWS
+create table if not exists public.status_views (
+  status_id uuid not null references public.user_statuses(id) on delete cascade,
+  viewer_id uuid not null references public.profiles(id) on delete cascade,
+  viewed_at timestamptz not null default now(),
+  primary key (status_id, viewer_id)
+);
+
+create index if not exists idx_status_views_status on public.status_views (status_id);
+
 -- Ensure Realtime DELETE events include conversation_id for filtered listeners
 alter table public.messages replica identity full;
 
@@ -612,6 +637,8 @@ alter table public.message_receipts enable row level security;
 alter table public.message_reactions enable row level security;
 alter table public.attachments enable row level security;
 alter table public.message_deletions enable row level security;
+alter table public.user_statuses enable row level security;
+alter table public.status_views enable row level security;
 
 -- PROFILES POLICIES
 drop policy if exists "profiles_select_authenticated" on public.profiles;
@@ -826,6 +853,61 @@ create policy "message_deletions_delete_own"
   to authenticated
   using (user_id = auth.uid());
 
+-- USER STATUSES POLICIES (Visible to self and accepted conversation partners)
+drop policy if exists "statuses_select_connected" on public.user_statuses;
+create policy "statuses_select_connected"
+  on public.user_statuses for select
+  to authenticated
+  using (
+    expires_at > now()
+    and (
+      user_id = auth.uid()
+      or exists (
+        select 1
+        from public.conversation_members m1
+        join public.conversation_members m2
+          on m2.conversation_id = m1.conversation_id
+        join public.conversations c
+          on c.id = m1.conversation_id
+        where m1.user_id = auth.uid()
+          and m2.user_id = user_statuses.user_id
+          and c.request_status = 'accepted'
+      )
+    )
+  );
+
+drop policy if exists "statuses_insert_own" on public.user_statuses;
+create policy "statuses_insert_own"
+  on public.user_statuses for insert
+  to authenticated
+  with check (user_id = auth.uid());
+
+drop policy if exists "statuses_delete_own" on public.user_statuses;
+create policy "statuses_delete_own"
+  on public.user_statuses for delete
+  to authenticated
+  using (user_id = auth.uid());
+
+-- STATUS VIEWS POLICIES
+drop policy if exists "status_views_select_owner_or_self" on public.status_views;
+create policy "status_views_select_owner_or_self"
+  on public.status_views for select
+  to authenticated
+  using (
+    viewer_id = auth.uid()
+    or exists (
+      select 1 from public.user_statuses s
+      where s.id = status_id
+        and s.user_id = auth.uid()
+    )
+  );
+
+drop policy if exists "status_views_insert_own" on public.status_views;
+create policy "status_views_insert_own"
+  on public.status_views for insert
+  to authenticated
+  with check (viewer_id = auth.uid());
+
 -- MESSAGE RECEIPTS POLICIES
 drop policy if exists "receipts_select_member" on public.message_receipts;
 create policy "receipts_select_member"
@@ -948,6 +1030,11 @@ end $$;
 do $$
 begin
   alter publication supabase_realtime add table public.profiles;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.user_statuses;
 exception when duplicate_object then null;
 end $$;
 

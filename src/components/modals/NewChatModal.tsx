@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { QrCode, Search, X } from 'lucide-react';
 import { contactService } from '../../services/contactService';
 import { Avatar } from '../ui/Avatar';
 import type { Contact, Profile } from '../../types/chat';
@@ -11,6 +11,7 @@ interface NewChatModalProps {
   onlineUserIds: Set<string>;
   onClose: () => void;
   onSelectUser: (userId: string) => Promise<void>;
+  onOpenShareHandle?: () => void;
 }
 
 export const NewChatModal: React.FC<NewChatModalProps> = ({
@@ -20,6 +21,7 @@ export const NewChatModal: React.FC<NewChatModalProps> = ({
   onlineUserIds,
   onClose,
   onSelectUser,
+  onOpenShareHandle,
 }) => {
   const [query, setQuery] = useState('');
   const [directoryUsers, setDirectoryUsers] = useState<Profile[]>([]);
@@ -111,14 +113,30 @@ export const NewChatModal: React.FC<NewChatModalProps> = ({
           <h2 id="new-chat-title" className="font-serif-editorial text-lg font-semibold">
             New Conversation
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close dialog"
-            className="rounded-lg p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            {onOpenShareHandle && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenShareHandle();
+                }}
+                title="Share my @username & QR"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+              >
+                <QrCode className="h-3.5 w-3.5 text-[var(--cf-accent)]" />
+                <span>My QR</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close dialog"
+              className="rounded-lg p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div className="border-b border-[var(--cf-border)] p-4">

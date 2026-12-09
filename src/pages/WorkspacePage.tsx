@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { WifiOff } from 'lucide-react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
@@ -10,15 +10,17 @@ import { conversationService } from '../services/conversationService';
 import { messageService } from '../services/messageService';
 import { NavigationRail } from '../components/workspace/NavigationRail';
 import { ConversationListPane } from '../components/workspace/ConversationListPane';
-import { ContactsPane } from '../components/workspace/ContactsPane';
+import { CallsPane } from '../components/workspace/CallsPane';
+import { StatusPane } from '../components/workspace/StatusPane';
+import { SearchPane } from '../components/workspace/SearchPane';
 import { ProfilePane } from '../components/workspace/ProfilePane';
-import { SettingsPane } from '../components/workspace/SettingsPane';
 import { ConversationPanel } from '../components/chat/ConversationPanel';
 import { InfoDrawer } from '../components/chat/InfoDrawer';
 import { CallModal } from '../components/modals/CallModal';
 import { MediaLightbox } from '../components/modals/MediaLightbox';
 import { NewChatModal } from '../components/modals/NewChatModal';
 import { NewGroupModal } from '../components/modals/NewGroupModal';
+import { ShareHandleModal } from '../components/modals/ShareHandleModal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { BuzzChatMark } from '../components/ui/BuzzChatLogo';
 import { useWebRTCCall, type CallLogEvent } from '../hooks/useWebRTCCall';
@@ -33,21 +35,26 @@ import type {
   MessageReceipt,
   Profile,
   RailTab,
+  UserStatus,
 } from '../types/chat';
 
 interface WorkspacePageProps {
   initialTab?: RailTab;
+  initialProfileSection?: 'profile' | 'settings';
 }
 
 export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   initialTab = 'chats',
+  initialProfileSection = 'profile',
 }) => {
   const { user, profile, settings, signOut } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { conversationId: routeConversationId } = useParams<{
     conversationId?: string;
   }>();
+  const initialSearchParam = searchParams.get('u') ?? '';
 
   const currentUserId = user?.id ?? '';
 
@@ -85,6 +92,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [shareHandleOpen, setShareHandleOpen] = useState(false);
   const [conversationToDelete, setConversationToDelete] =
     useState<Conversation | null>(null);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
@@ -756,11 +764,41 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 
   const handleSelectTab = (tab: RailTab) => {
     setActiveTab(tab);
-    if (tab === 'contacts') navigate('/app/contacts');
-    else if (tab === 'profile') navigate('/app/profile');
-    else if (tab === 'settings') navigate('/app/settings');
+    if (tab === 'calls') navigate('/app/calls');
+    else if (tab === 'status') navigate('/app/status');
+    else if (tab === 'search') navigate('/app/search');
     else if (tab === 'archived') navigate('/app/archived');
+    else if (tab === 'profile') navigate('/app/profile');
     else navigate('/app');
+  };
+
+  const handleReplyToStatus = async (
+    authorId: string,
+    status: UserStatus,
+    replyText: string
+  ) => {
+    try {
+      const convId = await conversationService.createOrGetDirectConversation(authorId);
+      const quote = status.content
+        ? `"${status.content.slice(0, 60)}${status.content.length > 60 ? '...' : ''}"`
+        : 'Photo status';
+      await messageService.sendMessage({
+        id: crypto.randomUUID(),
+        conversationId: convId,
+        senderId: currentUserId,
+        content: `Replied to your status (${quote}):\n${replyText}`,
+        messageType: 'text',
+      });
+      await loadConversations();
+      setActiveTab('chats');
+      navigate(`/app/chat/${convId}`);
+      showToast('Reply sent.', 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to send reply.',
+        'error'
+      );
+    }
   };
 
   const handleSelectConversation = (conversationId: string, jumpId?: string) => {
@@ -1184,25 +1222,60 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               />
             )}
 
-            {activeTab === 'contacts' && (
-              <ContactsPane
+            {activeTab === 'calls' && (
+              <CallsPane
                 currentUserId={currentUserId}
-                contacts={contacts}
+                conversations={conversations}
+                contactsMap={contactsMap}
                 onlineUserIds={onlineUserIds}
-                onContactsUpdated={loadContacts}
+                inCall={Boolean(callSession)}
+                onOpenConversation={handleSelectConversation}
+                onStartCall={({ conversationId, peer, callType }) =>
+                  void startCall({
+                    conversationId,
+                    callType,
+                    peer: {
+                      id: peer.id,
+                      full_name: peer.full_name,
+                      username: peer.username,
+                      avatar_url: peer.avatar_url,
+                    },
+                  })
+                }
+              />
+            )}
+
+            {activeTab === 'status' && (
+              <StatusPane
+                currentUserId={currentUserId}
+                currentProfile={profile}
+                onReplyToStatus={handleReplyToStatus}
+              />
+            )}
+
+            {activeTab === 'search' && (
+              <SearchPane
+                currentUserId={currentUserId}
+                initialQuery={initialSearchParam}
+                conversations={conversations}
+                onlineUserIds={onlineUserIds}
                 onStartDirectChat={handleStartDirectChat}
+                onOpenConversation={handleSelectConversation}
+                onOpenShareHandle={() => setShareHandleOpen(true)}
                 onInspectProfile={(p) => {
                   setInspectedProfile(p);
                   setInfoOpen(true);
-                  if (activeConversationId) navigate('/app');
+                  if (activeConversationId) navigate('/app/search');
                 }}
               />
             )}
 
-            {activeTab === 'profile' && <ProfilePane />}
-
-            {activeTab === 'settings' && (
-              <SettingsPane onSignOutRequest={() => setConfirmSignOut(true)} />
+            {activeTab === 'profile' && (
+              <ProfilePane
+                initialSection={initialProfileSection}
+                onSignOutRequest={() => setConfirmSignOut(true)}
+                onOpenShareHandle={() => setShareHandleOpen(true)}
+              />
             )}
           </div>
 
@@ -1367,6 +1440,12 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         onClose={() => setLightboxState(null)}
       />
 
+      <ShareHandleModal
+        open={shareHandleOpen}
+        profile={profile}
+        onClose={() => setShareHandleOpen(false)}
+      />
+
       <NewChatModal
         open={newChatOpen}
         currentUserId={currentUserId}
@@ -1374,6 +1453,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         onlineUserIds={onlineUserIds}
         onClose={() => setNewChatOpen(false)}
         onSelectUser={handleStartDirectChat}
+        onOpenShareHandle={() => setShareHandleOpen(true)}
       />
 
       <NewGroupModal
