@@ -116,30 +116,32 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
   return (
     <div className="flex h-full flex-col bg-[var(--cf-surface)]">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-[var(--cf-border)] px-4 py-3.5">
+      <div className="flex min-h-[65px] items-center justify-between border-b border-[var(--cf-border)] px-4 py-3.5">
         <h1 className="font-serif-editorial text-xl font-semibold text-[var(--cf-ink)]">
           {mode === 'archived' ? 'Archived' : 'Messages'}
         </h1>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onNewChat}
-            title="New direct message"
-            aria-label="New direct message"
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
-          >
-            <MessageSquarePlus className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onNewGroup}
-            title="New group conversation"
-            aria-label="New group conversation"
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
-          >
-            <Users className="h-4 w-4" />
-          </button>
-        </div>
+        {mode === 'chats' && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onNewChat}
+              title="New direct message"
+              aria-label="New direct message"
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
+            >
+              <MessageSquarePlus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onNewGroup}
+              title="New group conversation"
+              aria-label="New group conversation"
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
+            >
+              <Users className="h-4 w-4" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Search & Filter */}
