@@ -4,7 +4,9 @@ import { Camera, RefreshCw, RotateCcw, Send, Video, X } from 'lucide-react';
 interface CameraCaptureModalProps {
   open: boolean;
   onClose: () => void;
-  onCaptureSend: (params: { file: File; caption: string }) => Promise<void>;
+  onCaptureSend: (params: { file: File; caption: string }) => Promise<void> | void;
+  photoOnly?: boolean;
+  confirmLabel?: string;
 }
 
 const MAX_RECORD_SECONDS = 30;
@@ -34,6 +36,8 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
   open,
   onClose,
   onCaptureSend,
+  photoOnly = false,
+  confirmLabel = 'Send',
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -44,7 +48,9 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
   const recStartMsRef = useRef<number>(0);
   const pointerPressedRef = useRef<boolean>(false);
 
-  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('environment');
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>(
+    photoOnly ? 'user' : 'environment'
+  );
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -133,13 +139,16 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
           facingMode: preferredFacing,
         };
 
-        const stream =
-          (await tryAcquire(exactVideo, true)) ??
-          (await tryAcquire(exactVideo, false)) ??
-          (await tryAcquire(idealVideo, true)) ??
-          (await tryAcquire(idealVideo, false)) ??
-          (await tryAcquire(true, true)) ??
-          (await tryAcquire(true, false));
+        const stream = photoOnly
+          ? (await tryAcquire(exactVideo, false)) ??
+            (await tryAcquire(idealVideo, false)) ??
+            (await tryAcquire(true, false))
+          : (await tryAcquire(exactVideo, true)) ??
+            (await tryAcquire(exactVideo, false)) ??
+            (await tryAcquire(idealVideo, true)) ??
+            (await tryAcquire(idealVideo, false)) ??
+            (await tryAcquire(true, true)) ??
+            (await tryAcquire(true, false));
 
         if (!stream) {
           throw new Error('Camera unavailable');
@@ -163,7 +172,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
         setStarting(false);
       }
     },
-    [stopCamera]
+    [stopCamera, photoOnly]
   );
 
   useEffect(() => {
@@ -317,10 +326,14 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
     }
   };
 
-  // Snapchat-style shutter gesture: quick tap = photo, press & hold = video
+  // Shutter gesture: in photoOnly mode always snap photo; otherwise tap = photo, press & hold = video
   const handleShutterPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (starting || Boolean(cameraError)) return;
     e.preventDefault();
+    if (photoOnly) {
+      snapPhoto();
+      return;
+    }
     e.currentTarget.setPointerCapture?.(e.pointerId);
     pointerPressedRef.current = true;
 
@@ -491,28 +504,34 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
               <RotateCcw className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Retake</span>
             </button>
-            <input
-              type="text"
-              value={caption}
-              onChange={(e) => setCaption(e.target.value)}
-              placeholder="Add a caption..."
-              className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-[#F5F0E5] placeholder:text-[#A6A17F] focus:border-[#6E8462] focus:outline-none"
-            />
+            {photoOnly ? (
+              <div className="flex-1" />
+            ) : (
+              <input
+                type="text"
+                value={caption}
+                onChange={(e) => setCaption(e.target.value)}
+                placeholder="Add a caption..."
+                className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-sm text-[#F5F0E5] placeholder:text-[#A6A17F] focus:border-[#6E8462] focus:outline-none"
+              />
+            )}
             <button
               type="submit"
               disabled={sending}
               className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--cf-accent)] px-4 text-xs font-semibold text-[#F5F0E5] hover:bg-[var(--cf-accent-hover)] transition-colors disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" />
-              <span>{sending ? 'Sending...' : 'Send'}</span>
+              <span>{sending ? 'Saving...' : confirmLabel}</span>
             </button>
           </form>
         ) : (
           <div className="flex flex-col items-center gap-2 border-t border-white/10 bg-[#1B211C] px-4 py-3.5 select-none">
             <p className="text-[11px] text-[#A6A17F]">
-              {isRecording
-                ? 'Release to stop recording'
-                : 'Tap for photo · Hold for video'}
+              {photoOnly
+                ? 'Tap to take a photo'
+                : isRecording
+                  ? 'Release to stop recording'
+                  : 'Tap for photo · Hold for video'}
             </p>
             <div className="flex items-center justify-center gap-8">
               <div className="w-11" />

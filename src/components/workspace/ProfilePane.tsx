@@ -1,10 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Camera, Check, QrCode, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  AlertCircle,
+  Camera,
+  Check,
+  Image as ImageIcon,
+  QrCode,
+  RefreshCw,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { authService } from '../../services/authService';
 import { storageService } from '../../services/storageService';
 import { Avatar } from '../ui/Avatar';
+import { CameraCaptureModal } from '../modals/CameraCaptureModal';
 import { SettingsPane } from './SettingsPane';
 
 interface ProfilePaneProps {
@@ -36,8 +46,19 @@ export const ProfilePane: React.FC<ProfilePaneProps> = ({
   const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
   const [pendingAvatarPreview, setPendingAvatarPreview] = useState<string | null>(null);
   const [removeAvatarPending, setRemoveAvatarPending] = useState(false);
+  const [photoMenuOpen, setPhotoMenuOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!photoMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPhotoMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [photoMenuOpen]);
 
   useEffect(() => {
     setSection(initialSection);
@@ -279,8 +300,9 @@ export const ProfilePane: React.FC<ProfilePaneProps> = ({
             <button
               type="button"
               disabled={saving}
-              onClick={() => fileInputRef.current?.click()}
-              aria-label="Upload profile photo"
+              onClick={() => setPhotoMenuOpen(true)}
+              aria-label="Profile photo options"
+              title="Profile photo options"
               className="absolute bottom-0 right-0 flex h-8 w-8 items-center justify-center rounded-full border border-[var(--cf-border)] bg-[var(--cf-accent)] text-[#F5F0E5] hover:bg-[var(--cf-accent-hover)] transition-colors disabled:opacity-50"
             >
               <Camera className="h-3.5 w-3.5" />
@@ -301,29 +323,6 @@ export const ProfilePane: React.FC<ProfilePaneProps> = ({
             <p className="text-xs text-[var(--cf-muted)]">
               @{profile.username} · {profile.email || user.email}
             </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => fileInputRef.current?.click()}
-              className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors disabled:opacity-50"
-            >
-              {displayedAvatarUrl ? 'Change photo' : 'Upload photo'}
-            </button>
-            {displayedAvatarUrl && (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleRemoveAvatar}
-                aria-label="Remove profile photo"
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--cf-danger)] hover:bg-[var(--cf-danger-bg)] transition-colors disabled:opacity-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>Remove</span>
-              </button>
-            )}
           </div>
         </div>
 
@@ -408,6 +407,104 @@ export const ProfilePane: React.FC<ProfilePaneProps> = ({
         </button>
       </form>
       )}
+
+      {/* Profile Photo Options Dialog */}
+      {photoMenuOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="profile-photo-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => setPhotoMenuOpen(false)}
+        >
+          <div
+            className="w-full max-w-xs rounded-2xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-5 text-[var(--cf-ink)] shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--cf-border)] pb-3">
+              <h2
+                id="profile-photo-dialog-title"
+                className="font-serif-editorial text-base font-semibold"
+              >
+                Profile Photo
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPhotoMenuOpen(false)}
+                aria-label="Close dialog"
+                className="rounded-lg p-1 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPhotoMenuOpen(false);
+                  setCameraOpen(true);
+                }}
+                className="flex flex-col items-center gap-2 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2 py-3.5 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+              >
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]">
+                  <Camera className="h-5 w-5" />
+                </span>
+                <span>Camera</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPhotoMenuOpen(false);
+                  fileInputRef.current?.click();
+                }}
+                className="flex flex-col items-center gap-2 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2 py-3.5 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+              >
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]">
+                  <ImageIcon className="h-5 w-5" />
+                </span>
+                <span>Gallery</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!displayedAvatarUrl}
+                onClick={() => {
+                  setPhotoMenuOpen(false);
+                  handleRemoveAvatar();
+                }}
+                className="flex flex-col items-center gap-2 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2 py-3.5 text-xs font-medium text-[var(--cf-danger)] hover:bg-[var(--cf-danger-bg)] transition-colors disabled:opacity-40 disabled:hover:bg-[var(--cf-surface)]"
+              >
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--cf-danger-bg)] text-[var(--cf-danger)]">
+                  <Trash2 className="h-5 w-5" />
+                </span>
+                <span>Delete</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Live Camera Capture for Profile Photo */}
+      <CameraCaptureModal
+        open={cameraOpen}
+        photoOnly
+        confirmLabel="Use Photo"
+        onClose={() => setCameraOpen(false)}
+        onCaptureSend={({ file }) => {
+          setFormError(null);
+          try {
+            storageService.validateFile(file, true);
+            setPendingAvatarFile(file);
+            setRemoveAvatarPending(false);
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Invalid photo.';
+            setFormError(msg);
+            showToast(msg, 'error');
+          }
+        }}
+      />
     </div>
   );
 };
