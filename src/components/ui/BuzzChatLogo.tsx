@@ -13,11 +13,11 @@ export const BuzzChatMark: React.FC<BuzzChatMarkProps> = ({
   animated = true,
   className = '',
 }) => {
-  const isInverted = variant === 'inverted';
-  const bubbleStroke = isInverted ? '#303D32' : '#F5F0E5';
-  const waveBase = isInverted ? '#596B4F' : '#A6A17F';
-  const waveGlow = isInverted ? '#22C55E' : '#86EFAC';
-  const sparkColor = isInverted ? '#596B4F' : '#86EFAC';
+  // Fully driven by active theme CSS variables (--cf-accent / --cf-accent-ink / --cf-rail-ink)
+  const badgeFill = 'var(--cf-accent)';
+  const bubbleFill = 'var(--cf-accent-ink)';
+  const barFill = 'var(--cf-accent)';
+  const badgeStroke = variant === 'inverted' ? 'var(--cf-rail-ink)' : 'var(--cf-border)';
 
   return (
     <svg
@@ -29,74 +29,77 @@ export const BuzzChatMark: React.FC<BuzzChatMarkProps> = ({
       aria-hidden="true"
       className={`buzz-logo-group shrink-0 overflow-visible ${className}`}
     >
-      {/* Subtle pulsing outer signal ring */}
+      {/* Expanding Theme-Colored Signal Halo */}
       {animated && (
         <rect
-          x="1"
-          y="1"
-          width="38"
-          height="38"
-          rx="10"
-          stroke={isInverted ? '#E9E2D0' : '#6E8462'}
-          strokeWidth="1.2"
-          className="buzz-logo-ripple"
+          x="1.5"
+          y="1.5"
+          width="37"
+          height="37"
+          rx="11"
+          stroke={badgeFill}
+          strokeWidth="1.5"
+          className="buzz-mark-halo"
         />
       )}
 
-      {/* Badge Background */}
+      {/* Squircle Brand Badge */}
       <rect
         x="1"
         y="1"
         width="38"
         height="38"
-        rx="10"
-        fill={isInverted ? '#F5F0E5' : '#303D32'}
-        stroke={isInverted ? '#E9E2D0' : '#596B4F'}
-        strokeOpacity={isInverted ? '0.45' : '0.55'}
+        rx="11"
+        fill={badgeFill}
+        stroke={badgeStroke}
+        strokeOpacity="0.22"
         strokeWidth="1"
       />
 
-      {/* Animated Speech Bubble & Buzz Waveform */}
-      <g className={animated ? 'buzz-logo-bubble' : undefined}>
+      {/* Modern Filled Speech Bubble + Animated 4-Bar Buzz Equalizer */}
+      <g className={animated ? 'buzz-mark-bubble' : undefined}>
         <path
-          d="M10.5 12.25C10.5 10.731 11.731 9.5 13.25 9.5H26.75C28.269 9.5 29.5 10.731 29.5 12.25V22.75C29.5 24.269 28.269 25.5 26.75 25.5H17.8L13 29.75V25.5C11.55 25.37 10.5 24.19 10.5 22.75V12.25Z"
-          stroke={bubbleStroke}
-          strokeWidth="1.75"
-          strokeLinejoin="round"
+          d="M9.5 14.5C9.5 11.462 11.962 9 15 9H25C28.038 9 30.5 11.462 30.5 14.5V21.5C30.5 24.538 28.038 27 25 27H17.6L12.1 31.1C11.45 31.58 10.5 31.12 10.5 30.3V26.45C9.87 25.1 9.5 23.38 9.5 21.5V14.5Z"
+          fill={bubbleFill}
         />
 
-        {/* Base Waveform */}
-        <path
-          d="M14.2 17.5C15.4 14.9 16.9 14.9 18.1 17.5C19.3 20.1 20.8 20.1 22 17.5C23.2 14.9 24.7 14.9 25.9 17.5"
-          stroke={waveBase}
-          strokeOpacity={animated ? '0.45' : '1'}
-          strokeWidth="1.85"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+        {/* Rhythmic Buzz Bars */}
+        <rect
+          x="14.2"
+          y="15.2"
+          width="2.2"
+          height="5.6"
+          rx="1.1"
+          fill={barFill}
+          className={animated ? 'buzz-eq-bar buzz-eq-bar-1' : undefined}
         />
-
-        {/* Travelling Live Buzz Signal */}
-        {animated && (
-          <path
-            d="M14.2 17.5C15.4 14.9 16.9 14.9 18.1 17.5C19.3 20.1 20.8 20.1 22 17.5C23.2 14.9 24.7 14.9 25.9 17.5"
-            stroke={waveGlow}
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="buzz-logo-wave-pulse"
-          />
-        )}
-
-        {/* Live Buzz Spark Dot */}
-        {animated && (
-          <circle
-            cx="29.2"
-            cy="9.8"
-            r="2"
-            fill={sparkColor}
-            className="buzz-logo-spark"
-          />
-        )}
+        <rect
+          x="17.8"
+          y="13.2"
+          width="2.2"
+          height="9.6"
+          rx="1.1"
+          fill={barFill}
+          className={animated ? 'buzz-eq-bar buzz-eq-bar-2' : undefined}
+        />
+        <rect
+          x="21.4"
+          y="14.2"
+          width="2.2"
+          height="7.6"
+          rx="1.1"
+          fill={barFill}
+          className={animated ? 'buzz-eq-bar buzz-eq-bar-3' : undefined}
+        />
+        <rect
+          x="25.0"
+          y="15.6"
+          width="2.2"
+          height="4.8"
+          rx="1.1"
+          fill={barFill}
+          className={animated ? 'buzz-eq-bar buzz-eq-bar-4' : undefined}
+        />
       </g>
     </svg>
   );
@@ -125,7 +128,7 @@ export const BuzzChatLogo: React.FC<BuzzChatLogoProps> = ({
       <div className="min-w-0">
         <span
           className={`block font-serif-editorial ${titleSize} font-semibold tracking-tight leading-none ${
-            variant === 'inverted' ? 'text-[#F5F0E5]' : 'text-[var(--cf-ink)]'
+            variant === 'inverted' ? 'text-[var(--cf-rail-ink)]' : 'text-[var(--cf-ink)]'
           }`}
         >
           BuzzChat
@@ -134,7 +137,7 @@ export const BuzzChatLogo: React.FC<BuzzChatLogoProps> = ({
           <span
             className={`mt-1 block text-xs leading-none ${
               variant === 'inverted'
-                ? 'text-[#E9E2D0]/75'
+                ? 'text-[var(--cf-rail-ink)]/75'
                 : 'text-[var(--cf-muted)]'
             }`}
           >

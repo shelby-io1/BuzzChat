@@ -1,5 +1,8 @@
 <svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect x="1" y="1" width="38" height="38" rx="10" fill="#303D32" stroke="#596B4F" stroke-width="1" />
-  <path d="M10.5 12.25C10.5 10.731 11.731 9.5 13.25 9.5H26.75C28.269 9.5 29.5 10.731 29.5 12.25V22.75C29.5 24.269 28.269 25.5 26.75 25.5H17.8L13 29.75V25.5C11.55 25.37 10.5 24.19 10.5 22.75V12.25Z" stroke="#F5F0E5" stroke-width="1.75" stroke-linejoin="round" />
-  <path d="M14.2 17.5C15.4 14.9 16.9 14.9 18.1 17.5C19.3 20.1 20.8 20.1 22 17.5C23.2 14.9 24.7 14.9 25.9 17.5" stroke="#A6A17F" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="1" y="1" width="38" height="38" rx="11" fill="#596B4F" />
+  <path d="M9.5 14.5C9.5 11.462 11.962 9 15 9H25C28.038 9 30.5 11.462 30.5 14.5V21.5C30.5 24.538 28.038 27 25 27H17.6L12.1 31.1C11.45 31.58 10.5 31.12 10.5 30.3V26.45C9.87 25.1 9.5 23.38 9.5 21.5V14.5Z" fill="#F5F0E5" />
+  <rect x="14.2" y="15.2" width="2.2" height="5.6" rx="1.1" fill="#596B4F" />
+  <rect x="17.8" y="13.2" width="2.2" height="9.6" rx="1.1" fill="#596B4F" />
+  <rect x="21.4" y="14.2" width="2.2" height="7.6" rx="1.1" fill="#596B4F" />
+  <rect x="25.0" y="15.6" width="2.2" height="4.8" rx="1.1" fill="#596B4F" />
 </svg>

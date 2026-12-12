@@ -71,8 +71,8 @@ export const LoginPage: React.FC = () => {
 
   return (
     <div className="min-h-dvh bg-[var(--cf-canvas)] text-[var(--cf-ink)] flex flex-col lg:grid lg:grid-cols-12">
-      {/* Editorial Left Column */}
-      <aside className="hidden lg:flex lg:col-span-5 flex-col justify-between bg-[#303D32] p-12 text-[#F5F0E5]">
+      {/* Editorial Left Column (Matches Active Theme Rail) */}
+      <aside className="hidden lg:flex lg:col-span-5 flex-col justify-between border-r border-[var(--cf-border)] bg-[var(--cf-rail)] p-12 text-[var(--cf-rail-ink)] transition-colors">
         <div>
           <BuzzChatLogo variant="inverted" size="lg" />
         </div>
@@ -81,13 +81,13 @@ export const LoginPage: React.FC = () => {
           <h1 className="font-serif-editorial text-3xl font-semibold leading-snug text-balance">
             Feel the buzz, join the chat.
           </h1>
-          <p className="text-sm leading-relaxed text-[#E9E2D0]/85">
+          <p className="text-sm leading-relaxed text-[var(--cf-rail-ink)]/80">
             Direct threads, organized group spaces, shared documents, and instant read
             receipts—crafted with deliberate typography and calm matte surfaces.
           </p>
         </div>
 
-        <div className="border-t border-[#F5F0E5]/15 pt-5 text-xs text-[#E9E2D0]/70">
+        <div className="border-t border-[var(--cf-rail-ink)]/15 pt-5 text-xs text-[var(--cf-rail-ink)]/65">
           Protected by Supabase Authentication &amp; Row Level Security
         </div>
       </aside>
@@ -203,7 +203,7 @@ export const LoginPage: React.FC = () => {
             <button
               type="submit"
               disabled={submitting}
-              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--cf-accent)] px-4 py-2.5 text-sm font-medium text-[#F5F0E5] hover:bg-[var(--cf-accent-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cf-accent)] disabled:opacity-60"
+              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--cf-accent)] px-4 py-2.5 text-sm font-medium text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cf-accent)] disabled:opacity-60"
             >
               <span>{submitting ? 'Signing in...' : 'Sign In'}</span>
               {!submitting && <ArrowRight className="h-4 w-4" />}

@@ -85,81 +85,84 @@
   }
 }
 
-@keyframes buzz-wave-flow {
-  0% {
-    stroke-dashoffset: 28;
-  }
+@keyframes buzz-eq-bounce {
+  0%,
   100% {
-    stroke-dashoffset: 0;
+    transform: scaleY(0.55);
+  }
+  40% {
+    transform: scaleY(1.15);
+  }
+  70% {
+    transform: scaleY(0.75);
   }
 }
 
-@keyframes buzz-bubble-float {
+@keyframes buzz-mark-float {
   0%,
   100% {
     transform: translateY(0px) scale(1);
   }
   50% {
-    transform: translateY(-0.8px) scale(1.025);
+    transform: translateY(-0.7px) scale(1.025);
   }
 }
 
-@keyframes buzz-spark-pulse {
-  0%,
-  100% {
-    opacity: 0.35;
-    transform: scale(0.85);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.2);
-  }
-}
-
-@keyframes buzz-ring-ripple {
+@keyframes buzz-mark-halo {
   0% {
-    opacity: 0.55;
-    transform: scale(0.96);
+    opacity: 0.45;
+    transform: scale(0.97);
   }
-  70% {
+  75% {
     opacity: 0;
-    transform: scale(1.12);
+    transform: scale(1.14);
   }
   100% {
     opacity: 0;
-    transform: scale(1.12);
+    transform: scale(1.14);
   }
 }
 
-.buzz-logo-bubble {
+.buzz-mark-bubble {
   transform-box: fill-box;
   transform-origin: center;
-  animation: buzz-bubble-float 3.2s ease-in-out infinite;
+  animation: buzz-mark-float 3.4s ease-in-out infinite;
 }
 
-.buzz-logo-wave-pulse {
-  stroke-dasharray: 9 19;
-  animation: buzz-wave-flow 1.9s linear infinite;
-}
-
-.buzz-logo-spark {
+.buzz-mark-halo {
   transform-box: fill-box;
   transform-origin: center;
-  animation: buzz-spark-pulse 2.2s ease-in-out infinite;
+  animation: buzz-mark-halo 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
-.buzz-logo-ripple {
+.buzz-eq-bar {
   transform-box: fill-box;
   transform-origin: center;
-  animation: buzz-ring-ripple 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: buzz-eq-bounce 1.5s ease-in-out infinite;
 }
 
-.buzz-logo-group:hover .buzz-logo-wave-pulse {
-  animation-duration: 0.9s;
+.buzz-eq-bar-1 {
+  animation-delay: 0s;
 }
 
-.buzz-logo-group:hover .buzz-logo-bubble {
-  animation-duration: 1.4s;
+.buzz-eq-bar-2 {
+  animation-delay: 0.18s;
+}
+
+.buzz-eq-bar-3 {
+  animation-delay: 0.36s;
+}
+
+.buzz-eq-bar-4 {
+  animation-delay: 0.54s;
+}
+
+.buzz-logo-group:hover .buzz-eq-bar {
+  animation-duration: 0.75s;
+}
+
+.buzz-logo-group:hover .buzz-mark-bubble {
+  animation-duration: 1.5s;
 }
 
 @media (prefers-reduced-motion: reduce) {
