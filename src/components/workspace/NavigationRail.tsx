@@ -81,10 +81,10 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
                 title={item.label}
                 aria-label={item.label}
                 aria-current={active ? 'page' : undefined}
-                className={`relative flex h-11 w-11 items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-[#F5F0E5] ${
+                className={`relative flex h-11 w-11 items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-rail-ink)] ${
                   active
-                    ? 'bg-[var(--cf-accent)] text-[#F5F0E5]'
-                    : 'text-[#E9E2D0]/75 hover:bg-[var(--cf-rail-hover)] hover:text-[#F5F0E5]'
+                    ? 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                    : 'text-[var(--cf-rail-ink)]/75 hover:bg-[var(--cf-rail-hover)] hover:text-[var(--cf-rail-ink)]'
                 }`}
               >
                 <Icon className="h-5 w-5" />
@@ -104,7 +104,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
             onClick={toggleTheme}
             title={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             aria-label="Toggle color theme"
-            className="flex h-10 w-10 items-center justify-center rounded-lg text-[#E9E2D0]/75 hover:bg-[var(--cf-rail-hover)] hover:text-[#F5F0E5] transition-colors focus-visible:outline-2 focus-visible:outline-[#F5F0E5]"
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--cf-rail-ink)]/75 hover:bg-[var(--cf-rail-hover)] hover:text-[var(--cf-rail-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-rail-ink)]"
           >
             {resolvedTheme === 'dark' ? (
               <Sun className="h-4 w-4" />
@@ -137,7 +137,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
             onClick={onSignOutRequest}
             title="Sign out"
             aria-label="Sign out"
-            className="flex h-10 w-10 items-center justify-center rounded-lg text-[#E9E2D0]/70 hover:bg-[var(--cf-rail-hover)] hover:text-[#F5F0E5] transition-colors focus-visible:outline-2 focus-visible:outline-[#F5F0E5]"
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--cf-rail-ink)]/70 hover:bg-[var(--cf-rail-hover)] hover:text-[var(--cf-rail-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-rail-ink)]"
           >
             <LogOut className="h-4 w-4" />
           </button>
@@ -163,8 +163,8 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
               aria-current={active ? 'page' : undefined}
               className={`relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10px] transition-colors ${
                 active
-                  ? 'bg-[var(--cf-rail-hover)] text-[#F5F0E5] font-medium'
-                  : 'text-[#E9E2D0]/75 hover:text-[#F5F0E5]'
+                  ? 'bg-[var(--cf-rail-hover)] text-[var(--cf-rail-ink)] font-medium'
+                  : 'text-[var(--cf-rail-ink)]/75 hover:text-[var(--cf-rail-ink)]'
               }`}
             >
               <div className="relative flex items-center justify-center">

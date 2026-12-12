@@ -24,7 +24,8 @@ create index if not exists idx_profiles_full_name_trgm on public.profiles using 
 -- 2. USER SETTINGS
 create table if not exists public.user_settings (
   user_id uuid primary key references public.profiles(id) on delete cascade,
-  theme text not null default 'light' check (theme in ('light', 'dark', 'system')),
+  theme text not null default 'light' check (theme in ('light', 'dark', 'system', 'custom')),
+  custom_theme jsonb,
   desktop_notifications boolean not null default true,
   sound_enabled boolean not null default true,
   show_online_status boolean not null default true,
@@ -39,6 +40,12 @@ alter table public.user_settings
   add column if not exists allow_search_by_name boolean not null default false;
 alter table public.user_settings
   add column if not exists show_deleted_notice boolean not null default true;
+alter table public.user_settings
+  add column if not exists custom_theme jsonb;
+alter table public.user_settings
+  drop constraint if exists user_settings_theme_check;
+alter table public.user_settings
+  add constraint user_settings_theme_check check (theme in ('light', 'dark', 'system', 'custom'));
 
 -- 3. CONTACTS
 create table if not exists public.contacts (

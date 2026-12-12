@@ -4,6 +4,7 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { authService } from '../services/authService';
 import { settingsService } from '../services/settingsService';
 import { useTheme } from './ThemeContext';
+import { sanitizeCustomTheme } from '../utils/themePresets';
 import type { Profile, UserSettings } from '../types/chat';
 
 interface AuthContextValue {
@@ -31,7 +32,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
   const [hydratingProfile, setHydratingProfile] = useState<boolean>(false);
   const [profileError, setProfileError] = useState<string | null>(null);
-  const { setThemePreference } = useTheme();
+  const { setThemePreference, setCustomTheme } = useTheme();
   const inFlightHydrationRef = useRef<{ userId: string; promise: Promise<void> } | null>(null);
 
   const hydrateUserData = useCallback(
@@ -65,7 +66,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           ]);
           setProfile(userProfile);
           setSettings(userSettings);
-          if (userSettings.theme) {
+          if (userSettings.custom_theme) {
+            setCustomTheme(sanitizeCustomTheme(userSettings.custom_theme));
+          }
+          const localTheme = window.localStorage.getItem('chatflow_theme_preference');
+          if (
+            userSettings.theme &&
+            !(localTheme === 'custom' && userSettings.theme !== 'custom' && !userSettings.custom_theme)
+          ) {
             setThemePreference(userSettings.theme);
           }
         } catch (err: unknown) {
@@ -88,7 +96,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       inFlightHydrationRef.current = { userId: uid, promise: run };
       return run;
     },
-    [setThemePreference]
+    [setThemePreference, setCustomTheme]
   );
 
   useEffect(() => {
@@ -136,11 +144,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!session?.user) return;
       const updated = await settingsService.updateSettings(session.user.id, updates);
       setSettings(updated);
+      if (updates.custom_theme) {
+        setCustomTheme(sanitizeCustomTheme(updates.custom_theme));
+      }
       if (updates.theme) {
         setThemePreference(updates.theme);
       }
     },
-    [session, setThemePreference]
+    [session, setThemePreference, setCustomTheme]
   );
 
   const signOut = useCallback(async () => {

@@ -2,7 +2,26 @@ export type ConversationType = 'direct' | 'group';
 export type RequestStatus = 'pending' | 'accepted';
 export type MemberRole = 'admin' | 'member';
 export type MessageType = 'text' | 'image' | 'document';
-export type ThemePreference = 'light' | 'dark' | 'system';
+export type ThemePreference = 'light' | 'dark' | 'system' | 'custom';
+export type WallpaperPattern = 'none' | 'doodle' | 'dots' | 'grid' | 'diagonal';
+
+export interface CustomThemeConfig {
+  presetId?: string;
+  canvas: string;
+  surface: string;
+  rail: string;
+  border: string;
+  accent: string;
+  ink: string;
+  muted: string;
+  bubbleOut: string;
+  bubbleOutInk: string;
+  bubbleIn: string;
+  bubbleInInk: string;
+  wallpaperPattern: WallpaperPattern;
+  wallpaperImageUrl: string | null;
+  wallpaperDim: number;
+}
 
 export interface Profile {
   id: string;
@@ -19,6 +38,7 @@ export interface Profile {
 export interface UserSettings {
   user_id: string;
   theme: ThemePreference;
+  custom_theme?: CustomThemeConfig | null;
   desktop_notifications: boolean;
   sound_enabled: boolean;
   show_online_status: boolean;

@@ -335,7 +335,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         <div
           className={`min-w-0 max-w-full rounded-xl px-3.5 py-2.5 border ${
             isOwn
-              ? 'border-[#303D32] bg-[var(--cf-bubble-out)] text-[var(--cf-bubble-out-ink)]'
+              ? 'border-[var(--cf-bubble-out-border)] bg-[var(--cf-bubble-out)] text-[var(--cf-bubble-out-ink)]'
               : 'border-[var(--cf-border)] bg-[var(--cf-bubble-in)] text-[var(--cf-bubble-in-ink)]'
           }`}
         >
@@ -557,7 +557,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           {/* Timestamp & Receipts Footer */}
           <div
             className={`mt-1 flex items-center justify-end gap-1.5 text-[11px] tabular-nums ${
-              isOwn ? 'text-[#E9E2D0]/80' : 'text-[var(--cf-muted)]'
+              isOwn ? 'text-[var(--cf-bubble-out-ink)]/75' : 'text-[var(--cf-muted)]'
             }`}
           >
             {message.edited_at && !isDeleted && <span>Edited</span>}
@@ -568,19 +568,19 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             )}
             {receiptState === 'sent' && (
               <span title="Sent (not delivered yet)" className="inline-flex">
-                <Check aria-label="Sent" className="h-3.5 w-3.5 text-[#E9E2D0]/70" />
+                <Check aria-label="Sent" className="h-3.5 w-3.5 opacity-75" />
               </span>
             )}
             {receiptState === 'delivered' && (
               <span title="Delivered" className="inline-flex">
-                <CheckCheck aria-label="Delivered" className="h-3.5 w-3.5 text-[#E9E2D0]/85" />
+                <CheckCheck aria-label="Delivered" className="h-3.5 w-3.5 opacity-85" />
               </span>
             )}
             {receiptState === 'read' && (
               <span title="Seen" className="inline-flex">
                 <CheckCheck
                   aria-label="Seen"
-                  className="h-3.5 w-3.5 text-[#38BDF8]"
+                  className="h-3.5 w-3.5 text-[#0EA5E9]"
                 />
               </span>
             )}

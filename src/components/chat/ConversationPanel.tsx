@@ -20,8 +20,10 @@ import { Avatar } from '../ui/Avatar';
 import { EmptyState } from '../ui/EmptyState';
 import { MessageBubble } from './MessageBubble';
 import { MessageComposer } from './MessageComposer';
-import { formatDateDivider, formatLastSeen, isSameDay } from '../../utils/formatters';
+import { useTheme } from '../../contexts/ThemeContext';
+import { formatDateDivider, formatLastSeen, isSameDay, isSafeUrl } from '../../utils/formatters';
 import { getConversationDisplay } from '../../utils/conversationHelpers';
+import { getWallpaperPatternStyle } from '../../utils/themePresets';
 import type { Attachment, Contact, Conversation, Message } from '../../types/chat';
 
 interface ConversationPanelProps {
@@ -91,6 +93,7 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   onStartCall,
   inCall,
 }) => {
+  const { preference, customTheme } = useTheme();
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
   const [messageToDelete, setMessageToDelete] = useState<Message | null>(null);
   const [deletingMode, setDeletingMode] = useState<'me' | 'everyone' | null>(null);
@@ -317,6 +320,16 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
     }
   };
 
+  const hasPhotoWallpaper =
+    preference === 'custom' && isSafeUrl(customTheme.wallpaperImageUrl);
+  const feedPatternStyle = useMemo(
+    () =>
+      preference === 'custom' && !hasPhotoWallpaper
+        ? getWallpaperPatternStyle(customTheme.wallpaperPattern, customTheme.muted)
+        : undefined,
+    [preference, hasPhotoWallpaper, customTheme.wallpaperPattern, customTheme.muted]
+  );
+
   return (
     <div className="relative flex h-full flex-col bg-[var(--cf-canvas)]">
       {/* Header */}
@@ -486,13 +499,32 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
         </div>
       )}
 
-      {/* Message History Feed */}
-      <div
-        ref={feedRef}
-        onScroll={handleFeedScroll}
-        onLoadCapture={handleFeedMediaLoad}
-        className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 sm:px-6 sm:py-5 space-y-3"
-      >
+      {/* Message History Feed (with optional Custom Wallpaper / Pattern) */}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {hasPhotoWallpaper && (
+          <>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-cover bg-center"
+              style={{ backgroundImage: `url(${customTheme.wallpaperImageUrl})` }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{
+                backgroundColor: '#000000',
+                opacity: customTheme.wallpaperDim,
+              }}
+            />
+          </>
+        )}
+        <div
+          ref={feedRef}
+          onScroll={handleFeedScroll}
+          onLoadCapture={handleFeedMediaLoad}
+          style={feedPatternStyle}
+          className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 sm:px-6 sm:py-5 space-y-3"
+        >
         {loadingMessages ? (
           <div className="space-y-4">
             <div className="h-12 w-56 animate-pulse rounded-xl bg-[var(--cf-surface)]" />
@@ -576,6 +608,7 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
           })
         )}
         <div ref={bottomRef} />
+        </div>
       </div>
 
       {/* Scroll to Bottom Button */}

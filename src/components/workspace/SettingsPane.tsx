@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { Bell, Eye, Lock, Monitor, Moon, Sun } from 'lucide-react';
+import { Bell, Eye, Lock, Monitor, Moon, Palette, Sun } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useToast } from '../../contexts/ToastContext';
 import { authService } from '../../services/authService';
-import type { ThemePreference } from '../../types/chat';
+import { CustomThemeEditor } from './CustomThemeEditor';
+import type { CustomThemeConfig, ThemePreference } from '../../types/chat';
 
 interface SettingsPaneProps {
   onSignOutRequest?: () => void;
@@ -15,7 +16,7 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
   embedded = false,
 }) => {
   const { settings, updateUserSettings } = useAuth();
-  const { preference, setThemePreference } = useTheme();
+  const { preference, customTheme, setThemePreference } = useTheme();
   const { showToast } = useToast();
 
   const [newPassword, setNewPassword] = useState('');
@@ -24,11 +25,23 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
   const handleThemeChange = async (next: ThemePreference) => {
     setThemePreference(next);
     try {
-      await updateUserSettings({ theme: next });
+      await updateUserSettings(
+        next === 'custom'
+          ? { theme: next, custom_theme: customTheme }
+          : { theme: next }
+      );
       showToast(`Theme set to ${next}.`, 'success');
     } catch {
       showToast('Theme saved locally.', 'info');
     }
+  };
+
+  const handlePersistCustomTheme = async (config: CustomThemeConfig) => {
+    setThemePreference('custom');
+    await updateUserSettings({
+      theme: 'custom',
+      custom_theme: config,
+    });
   };
 
   const handleToggle = async (
@@ -78,7 +91,7 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
     }
   };
 
-  const activeTheme = settings?.theme ?? preference;
+  const activeTheme = preference;
 
   return (
     <div className="flex h-full flex-col bg-[var(--cf-surface)]">
@@ -97,12 +110,13 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
         {/* Theme */}
         <section className="p-4 space-y-3">
           <h2 className="text-xs font-semibold text-[var(--cf-muted)]">Appearance</h2>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {(
               [
                 { id: 'light', label: 'Light', icon: Sun },
                 { id: 'dark', label: 'Dark', icon: Moon },
                 { id: 'system', label: 'System', icon: Monitor },
+                { id: 'custom', label: 'Custom', icon: Palette },
               ] as const
             ).map((opt) => {
               const Icon = opt.icon;
@@ -112,9 +126,9 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => handleThemeChange(opt.id)}
-                  className={`flex flex-col items-center gap-1.5 rounded-lg border px-2 py-2.5 text-xs font-medium transition-colors ${
+                  className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-medium transition-colors ${
                     selected
-                      ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[#F5F0E5]'
+                      ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
                       : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]'
                   }`}
                 >
@@ -124,6 +138,10 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
               );
             })}
           </div>
+
+          {activeTheme === 'custom' && (
+            <CustomThemeEditor onPersistCustomTheme={handlePersistCustomTheme} />
+          )}
         </section>
 
         {/* Notifications & Composer */}
