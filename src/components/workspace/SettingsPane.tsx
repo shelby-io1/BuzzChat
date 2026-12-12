@@ -31,8 +31,15 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
           : { theme: next }
       );
       showToast(`Theme set to ${next}.`, 'success');
-    } catch {
-      showToast('Theme saved locally.', 'info');
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Could not save theme to database.';
+      showToast(
+        next === 'custom'
+          ? `Could not save custom theme to database (${msg}). Make sure the custom_theme SQL migration has been run.`
+          : msg,
+        'error'
+      );
     }
   };
 

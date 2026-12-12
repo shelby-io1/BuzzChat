@@ -93,14 +93,21 @@ export const CustomThemeEditor: React.FC<CustomThemeEditorProps> = ({
     [customTheme.wallpaperPattern, customTheme.muted]
   );
 
-  const handleApplyPreset = (presetConfig: CustomThemeConfig) => {
+  const handleApplyPreset = async (presetConfig: CustomThemeConfig) => {
     const next: CustomThemeConfig = {
       ...presetConfig,
-      // Keep an uploaded photo wallpaper if the user didn't want to lose it unless preset overrides
       wallpaperImageUrl: null,
     };
     setCustomTheme(next);
-    void onPersistCustomTheme(next);
+    try {
+      await onPersistCustomTheme(next);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Database save failed.';
+      showToast(
+        `Applied preview, but failed to save to database (${msg}).`,
+        'error'
+      );
+    }
   };
 
   const handleColorChange = (key: ColorFieldKey, value: string) => {
@@ -148,9 +155,13 @@ export const CustomThemeEditor: React.FC<CustomThemeEditorProps> = ({
     setSaving(true);
     try {
       await onPersistCustomTheme(customTheme);
-      showToast('Custom theme saved.', 'success');
-    } catch {
-      showToast('Custom theme saved locally.', 'info');
+      showToast('Custom theme saved to your account.', 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Database save failed.';
+      showToast(
+        `Could not save custom theme to database (${msg}). Run the custom_theme SQL migration in Supabase.`,
+        'error'
+      );
     } finally {
       setSaving(false);
     }
@@ -160,10 +171,11 @@ export const CustomThemeEditor: React.FC<CustomThemeEditorProps> = ({
     const defaults = resetCustomTheme();
     try {
       await onPersistCustomTheme(defaults);
-    } catch {
-      // Saved locally
+      showToast('Reset to default BuzzChat theme.', 'info');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Database save failed.';
+      showToast(`Reset locally, but database save failed (${msg}).`, 'error');
     }
-    showToast('Reset to default BuzzChat theme.', 'info');
   };
 
   const hasPhotoWallpaper = isSafeUrl(customTheme.wallpaperImageUrl);
@@ -257,7 +269,7 @@ export const CustomThemeEditor: React.FC<CustomThemeEditorProps> = ({
               <button
                 key={preset.id}
                 type="button"
-                onClick={() => handleApplyPreset(preset.config)}
+                onClick={() => void handleApplyPreset(preset.config)}
                 className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-all ${
                   selected
                     ? 'border-[var(--cf-accent)] ring-1 ring-[var(--cf-accent)]'

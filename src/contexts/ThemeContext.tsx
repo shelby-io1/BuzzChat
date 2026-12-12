@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_CUSTOM_THEME,
   deriveHoverColor,
@@ -12,17 +12,26 @@ interface ThemeContextValue {
   preference: ThemePreference;
   resolvedTheme: 'light' | 'dark';
   customTheme: CustomThemeConfig;
+  isAuthenticatedTheme: boolean;
   setThemePreference: (pref: ThemePreference) => void;
   setCustomTheme: (next: CustomThemeConfig) => void;
   updateCustomTheme: (partial: Partial<CustomThemeConfig>) => CustomThemeConfig;
   resetCustomTheme: () => CustomThemeConfig;
+  bindUserSession: (userId: string) => void;
+  applyUserThemeFromDb: (
+    userId: string,
+    dbTheme: ThemePreference | null | undefined,
+    dbCustomTheme: unknown
+  ) => void;
+  clearUserSession: (previousUserId?: string) => void;
   toggleTheme: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
-const STORAGE_KEY = 'chatflow_theme_preference';
-const CUSTOM_STORAGE_KEY = 'buzzchat_custom_theme_v1';
+const GUEST_THEME_KEY = 'buzzchat_guest_theme';
+const USER_THEME_PREFIX = 'buzzchat_user_theme_';
+const LEGACY_KEYS = ['chatflow_theme_preference', 'buzzchat_custom_theme_v1'];
 
 const CUSTOM_CSS_KEYS = [
   '--cf-canvas',
@@ -50,36 +59,79 @@ function resolveSystemTheme(): 'light' | 'dark' {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
-function loadStoredCustomTheme(): CustomThemeConfig {
-  if (typeof window === 'undefined') return DEFAULT_CUSTOM_THEME;
+function loadGuestTheme(): 'light' | 'dark' {
+  if (typeof window === 'undefined') return 'light';
+  // Clean up old global keys so signed-out pages never inherit stale custom colors
+  LEGACY_KEYS.forEach((k) => {
+    try {
+      window.localStorage.removeItem(k);
+    } catch {
+      // Ignore storage errors
+    }
+  });
+  const saved = window.localStorage.getItem(GUEST_THEME_KEY);
+  if (saved === 'light' || saved === 'dark') return saved;
+  return resolveSystemTheme();
+}
+
+function loadCachedUserTheme(
+  userId: string
+): { preference: ThemePreference; customTheme: CustomThemeConfig } | null {
+  if (typeof window === 'undefined') return null;
   try {
-    const raw = window.localStorage.getItem(CUSTOM_STORAGE_KEY);
-    if (!raw) return DEFAULT_CUSTOM_THEME;
-    return sanitizeCustomTheme(JSON.parse(raw));
+    const raw = window.localStorage.getItem(`${USER_THEME_PREFIX}${userId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      preference?: ThemePreference;
+      customTheme?: unknown;
+    };
+    const pref =
+      parsed.preference === 'light' ||
+      parsed.preference === 'dark' ||
+      parsed.preference === 'system' ||
+      parsed.preference === 'custom'
+        ? parsed.preference
+        : 'light';
+    return {
+      preference: pref,
+      customTheme: sanitizeCustomTheme(parsed.customTheme),
+    };
   } catch {
-    return DEFAULT_CUSTOM_THEME;
+    return null;
+  }
+}
+
+function saveCachedUserTheme(
+  userId: string,
+  preference: ThemePreference,
+  customTheme: CustomThemeConfig
+) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      `${USER_THEME_PREFIX}${userId}`,
+      JSON.stringify({ preference, customTheme })
+    );
+  } catch {
+    // Ignore storage quota errors
   }
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [preference, setPreferenceState] = useState<ThemePreference>(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (
-      saved === 'light' ||
-      saved === 'dark' ||
-      saved === 'system' ||
-      saved === 'custom'
-    ) {
-      return saved;
-    }
-    return 'light';
-  });
-
+  const [activeUserId, setActiveUserId] = useState<string | null>(null);
+  const [guestTheme, setGuestTheme] = useState<'light' | 'dark'>(loadGuestTheme);
+  const [userPreference, setUserPreference] = useState<ThemePreference>('light');
   const [customTheme, setCustomThemeState] = useState<CustomThemeConfig>(
-    loadStoredCustomTheme
+    DEFAULT_CUSTOM_THEME
   );
-
   const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>(resolveSystemTheme);
+
+  const activeUserIdRef = useRef<string | null>(activeUserId);
+  activeUserIdRef.current = activeUserId;
+  const userPreferenceRef = useRef<ThemePreference>(userPreference);
+  userPreferenceRef.current = userPreference;
+  const customThemeRef = useRef<CustomThemeConfig>(customTheme);
+  customThemeRef.current = customTheme;
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -88,14 +140,22 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return () => media.removeEventListener('change', listener);
   }, []);
 
-  const resolvedTheme: 'light' | 'dark' =
-    preference === 'custom'
+  // When signed out (Login / Register / Setup), strictly enforce original Light/Dark theme
+  const isAuthenticatedTheme = Boolean(activeUserId);
+  const preference: ThemePreference = isAuthenticatedTheme ? userPreference : guestTheme;
+
+  const resolvedTheme: 'light' | 'dark' = !isAuthenticatedTheme
+    ? guestTheme
+    : userPreference === 'custom'
       ? isDarkColor(customTheme.canvas)
         ? 'dark'
         : 'light'
-      : preference === 'system'
+      : userPreference === 'system'
         ? systemTheme
-        : preference;
+        : userPreference;
+
+  const resolvedThemeRef = useRef<'light' | 'dark'>(resolvedTheme);
+  resolvedThemeRef.current = resolvedTheme;
 
   useEffect(() => {
     const root = document.documentElement;
@@ -105,7 +165,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       root.classList.remove('dark');
     }
 
-    if (preference === 'custom') {
+    if (isAuthenticatedTheme && userPreference === 'custom') {
       const surfaceHover = deriveHoverColor(customTheme.surface);
       const railHover = deriveHoverColor(customTheme.rail);
       const railInk = pickReadableText(customTheme.rail);
@@ -134,20 +194,88 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     } else {
       CUSTOM_CSS_KEYS.forEach((key) => root.style.removeProperty(key));
     }
-  }, [preference, resolvedTheme, customTheme]);
+  }, [isAuthenticatedTheme, userPreference, resolvedTheme, customTheme]);
+
+  const bindUserSession = useCallback((userId: string) => {
+    setActiveUserId(userId);
+    const cached = loadCachedUserTheme(userId);
+    if (cached) {
+      setUserPreference(cached.preference);
+      setCustomThemeState(cached.customTheme);
+    }
+  }, []);
+
+  const applyUserThemeFromDb = useCallback(
+    (
+      userId: string,
+      dbTheme: ThemePreference | null | undefined,
+      dbCustomTheme: unknown
+    ) => {
+      const nextPref: ThemePreference =
+        dbTheme === 'light' ||
+        dbTheme === 'dark' ||
+        dbTheme === 'system' ||
+        dbTheme === 'custom'
+          ? dbTheme
+          : 'light';
+      const nextCustom = dbCustomTheme
+        ? sanitizeCustomTheme(dbCustomTheme)
+        : DEFAULT_CUSTOM_THEME;
+
+      setActiveUserId(userId);
+      setUserPreference(nextPref);
+      setCustomThemeState(nextCustom);
+      saveCachedUserTheme(userId, nextPref, nextCustom);
+    },
+    []
+  );
+
+  const clearUserSession = useCallback((previousUserId?: string) => {
+    const uid = previousUserId ?? activeUserIdRef.current;
+    if (uid) {
+      try {
+        window.localStorage.removeItem(`${USER_THEME_PREFIX}${uid}`);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    // Fall back to original BuzzChat Light or Dark theme matching the last brightness
+    const fallbackBase = resolvedThemeRef.current;
+    setGuestTheme(fallbackBase);
+    try {
+      window.localStorage.setItem(GUEST_THEME_KEY, fallbackBase);
+    } catch {
+      // Ignore storage errors
+    }
+    setActiveUserId(null);
+    setUserPreference(fallbackBase);
+    setCustomThemeState(DEFAULT_CUSTOM_THEME);
+  }, []);
 
   const setThemePreference = useCallback((pref: ThemePreference) => {
-    setPreferenceState(pref);
-    localStorage.setItem(STORAGE_KEY, pref);
+    const uid = activeUserIdRef.current;
+    if (!uid) {
+      const safeGuest: 'light' | 'dark' =
+        pref === 'dark' ? 'dark' : pref === 'light' ? 'light' : resolveSystemTheme();
+      setGuestTheme(safeGuest);
+      try {
+        window.localStorage.setItem(GUEST_THEME_KEY, safeGuest);
+      } catch {
+        // Ignore storage errors
+      }
+      return;
+    }
+
+    setUserPreference(pref);
+    saveCachedUserTheme(uid, pref, customThemeRef.current);
   }, []);
 
   const setCustomTheme = useCallback((next: CustomThemeConfig) => {
     const clean = sanitizeCustomTheme(next);
     setCustomThemeState(clean);
-    try {
-      localStorage.setItem(CUSTOM_STORAGE_KEY, JSON.stringify(clean));
-    } catch {
-      // Ignore storage quota errors
+    const uid = activeUserIdRef.current;
+    if (uid) {
+      saveCachedUserTheme(uid, userPreferenceRef.current, clean);
     }
   }, []);
 
@@ -155,10 +283,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     let computed = DEFAULT_CUSTOM_THEME;
     setCustomThemeState((prev) => {
       computed = sanitizeCustomTheme({ ...prev, ...partial });
-      try {
-        localStorage.setItem(CUSTOM_STORAGE_KEY, JSON.stringify(computed));
-      } catch {
-        // Ignore storage quota errors
+      const uid = activeUserIdRef.current;
+      if (uid) {
+        saveCachedUserTheme(uid, userPreferenceRef.current, computed);
       }
       return computed;
     });
@@ -167,18 +294,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const resetCustomTheme = useCallback(() => {
     setCustomThemeState(DEFAULT_CUSTOM_THEME);
-    try {
-      localStorage.setItem(CUSTOM_STORAGE_KEY, JSON.stringify(DEFAULT_CUSTOM_THEME));
-    } catch {
-      // Ignore storage quota errors
+    const uid = activeUserIdRef.current;
+    if (uid) {
+      saveCachedUserTheme(uid, userPreferenceRef.current, DEFAULT_CUSTOM_THEME);
     }
     return DEFAULT_CUSTOM_THEME;
   }, []);
 
   const toggleTheme = useCallback(() => {
-    const next = resolvedTheme === 'dark' ? 'light' : 'dark';
+    const next = resolvedThemeRef.current === 'dark' ? 'light' : 'dark';
     setThemePreference(next);
-  }, [resolvedTheme, setThemePreference]);
+  }, [setThemePreference]);
 
   return (
     <ThemeContext.Provider
@@ -186,10 +312,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         preference,
         resolvedTheme,
         customTheme,
+        isAuthenticatedTheme,
         setThemePreference,
         setCustomTheme,
         updateCustomTheme,
         resetCustomTheme,
+        bindUserSession,
+        applyUserThemeFromDb,
+        clearUserSession,
         toggleTheme,
       }}
     >

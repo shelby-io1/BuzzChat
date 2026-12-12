@@ -32,12 +32,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
   const [hydratingProfile, setHydratingProfile] = useState<boolean>(false);
   const [profileError, setProfileError] = useState<string | null>(null);
-  const { setThemePreference, setCustomTheme } = useTheme();
+  const {
+    setThemePreference,
+    setCustomTheme,
+    bindUserSession,
+    applyUserThemeFromDb,
+    clearUserSession,
+  } = useTheme();
   const inFlightHydrationRef = useRef<{ userId: string; promise: Promise<void> } | null>(null);
+  const lastUserIdRef = useRef<string | null>(null);
 
   const hydrateUserData = useCallback(
     async (nextSession: Session | null, force = false) => {
       if (!nextSession?.user) {
+        const prevUid = lastUserIdRef.current ?? undefined;
+        lastUserIdRef.current = null;
+        clearUserSession(prevUid);
         setProfile(null);
         setSettings(null);
         setProfileError(null);
@@ -47,6 +57,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       const uid = nextSession.user.id;
+      lastUserIdRef.current = uid;
+      bindUserSession(uid);
       if (!force && inFlightHydrationRef.current?.userId === uid) {
         return inFlightHydrationRef.current.promise;
       }
@@ -66,16 +78,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           ]);
           setProfile(userProfile);
           setSettings(userSettings);
-          if (userSettings.custom_theme) {
-            setCustomTheme(sanitizeCustomTheme(userSettings.custom_theme));
-          }
-          const localTheme = window.localStorage.getItem('chatflow_theme_preference');
-          if (
-            userSettings.theme &&
-            !(localTheme === 'custom' && userSettings.theme !== 'custom' && !userSettings.custom_theme)
-          ) {
-            setThemePreference(userSettings.theme);
-          }
+          applyUserThemeFromDb(uid, userSettings.theme, userSettings.custom_theme);
         } catch (err: unknown) {
           const message =
             err instanceof Error
@@ -96,7 +99,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       inFlightHydrationRef.current = { userId: uid, promise: run };
       return run;
     },
-    [setThemePreference, setCustomTheme]
+    [bindUserSession, applyUserThemeFromDb, clearUserSession]
   );
 
   useEffect(() => {
@@ -155,17 +158,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
-    if (session?.user) {
+    const uid = session?.user?.id;
+    if (uid) {
       await authService
-        .updateProfile(session.user.id, { last_seen_at: new Date().toISOString() })
+        .updateProfile(uid, { last_seen_at: new Date().toISOString() })
         .catch(() => undefined);
     }
     await authService.signOut();
+    lastUserIdRef.current = null;
+    clearUserSession(uid);
     setSession(null);
     setProfile(null);
     setSettings(null);
     setProfileError(null);
-  }, [session]);
+  }, [session, clearUserSession]);
 
   return (
     <AuthContext.Provider
