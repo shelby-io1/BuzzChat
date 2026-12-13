@@ -105,6 +105,7 @@ function renderTextWithMentions(
 function renderMessageWithLinks(
   text: string,
   isOwn: boolean,
+  isGroup: boolean,
   currentUserUsername?: string,
   isCurrentUserGroupAdmin?: boolean
 ): React.ReactNode[] {
@@ -116,15 +117,20 @@ function renderMessageWithLinks(
   while ((match = URL_REGEX.exec(text)) !== null) {
     const start = match.index;
     if (start > lastIndex) {
-      parts.push(
-        ...renderTextWithMentions(
-          text.slice(lastIndex, start),
-          `seg-${lastIndex}`,
-          isOwn,
-          currentUserUsername,
-          isCurrentUserGroupAdmin
-        )
-      );
+      const slice = text.slice(lastIndex, start);
+      if (isGroup) {
+        parts.push(
+          ...renderTextWithMentions(
+            slice,
+            `seg-${lastIndex}`,
+            isOwn,
+            currentUserUsername,
+            isCurrentUserGroupAdmin
+          )
+        );
+      } else {
+        parts.push(slice);
+      }
     }
 
     let raw = match[0];
@@ -177,15 +183,20 @@ function renderMessageWithLinks(
   }
 
   if (lastIndex < text.length) {
-    parts.push(
-      ...renderTextWithMentions(
-        text.slice(lastIndex),
-        `seg-${lastIndex}`,
-        isOwn,
-        currentUserUsername,
-        isCurrentUserGroupAdmin
-      )
-    );
+    const tail = text.slice(lastIndex);
+    if (isGroup) {
+      parts.push(
+        ...renderTextWithMentions(
+          tail,
+          `seg-${lastIndex}`,
+          isOwn,
+          currentUserUsername,
+          isCurrentUserGroupAdmin
+        )
+      );
+    } else {
+      parts.push(tail);
+    }
   }
 
   return parts.length > 0 ? parts : [text];
@@ -729,6 +740,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   {renderMessageWithLinks(
                     message.content,
                     isOwn,
+                    isGroup,
                     currentUserUsername,
                     isCurrentUserGroupAdmin
                   )}

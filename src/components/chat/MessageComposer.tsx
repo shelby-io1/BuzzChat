@@ -833,14 +833,14 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
                   <Paperclip className="h-4.5 w-4.5" />
                 </button>
 
-                {onCreatePoll && (
+                {isGroup && onCreatePoll && (
                   <button
                     type="button"
                     onClick={() => {
                       setShowEmojiPicker(false);
                       setPollModalOpen(true);
                     }}
-                    aria-label="Create poll"
+                    aria-label="Create group poll"
                     title="Create poll"
                     className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
                   >
@@ -951,7 +951,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
         />
       )}
 
-      {allowAttachments && onCreatePoll && (
+      {isGroup && allowAttachments && onCreatePoll && (
         <CreatePollModal
           open={pollModalOpen}
           onClose={() => setPollModalOpen(false)}

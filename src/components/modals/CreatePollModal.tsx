@@ -124,7 +124,7 @@ export const CreatePollModal: React.FC<CreatePollModalProps> = ({
                 Create Poll
               </h2>
               <p className="text-[11px] text-[var(--cf-muted)]">
-                Ask a question and vote live in this chat
+                Ask a question and vote live in this group
               </p>
             </div>
           </div>

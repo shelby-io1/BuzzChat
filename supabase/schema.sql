@@ -1550,6 +1550,11 @@ create policy "polls_insert_member"
   with check (
     created_by = auth.uid()
     and public.is_conversation_member(conversation_id, auth.uid())
+    and exists (
+      select 1 from public.conversations c
+      where c.id = conversation_id
+        and c.type = 'group'
+    )
   );
 
 drop policy if exists "polls_update_creator" on public.polls;
