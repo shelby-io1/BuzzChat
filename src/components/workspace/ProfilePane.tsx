@@ -22,6 +22,7 @@ interface ProfilePaneProps {
   onSignOutRequest: () => void;
   onOpenShareHandle: () => void;
   onOpenArchived?: () => void;
+  onRefreshConversations?: () => Promise<void>;
 }
 
 export const ProfilePane: React.FC<ProfilePaneProps> = ({
@@ -29,6 +30,7 @@ export const ProfilePane: React.FC<ProfilePaneProps> = ({
   onSignOutRequest,
   onOpenShareHandle,
   onOpenArchived,
+  onRefreshConversations,
 }) => {
   const {
     user,
@@ -292,6 +294,7 @@ export const ProfilePane: React.FC<ProfilePaneProps> = ({
             onSignOutRequest={onSignOutRequest}
             onOpenShareHandle={onOpenShareHandle}
             onOpenArchived={onOpenArchived}
+            onRefreshConversations={onRefreshConversations}
             embedded
           />
         </div>

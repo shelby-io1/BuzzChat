@@ -33,6 +33,7 @@ export interface Profile {
   last_seen_at: string;
   created_at: string;
   updated_at: string;
+  is_private_account?: boolean;
 }
 
 export interface UserSettings {
@@ -45,6 +46,7 @@ export interface UserSettings {
   show_read_receipts: boolean;
   allow_search_by_name: boolean;
   show_deleted_notice: boolean;
+  is_private_account?: boolean;
   enter_to_send: boolean;
   updated_at: string;
 }

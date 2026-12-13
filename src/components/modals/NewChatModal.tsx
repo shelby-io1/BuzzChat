@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { QrCode, Search, X } from 'lucide-react';
+import { Lock, QrCode, Search, X } from 'lucide-react';
 import { contactService } from '../../services/contactService';
 import { Avatar } from '../ui/Avatar';
 import type { Contact, Profile } from '../../types/chat';
@@ -56,6 +56,12 @@ export const NewChatModal: React.FC<NewChatModalProps> = ({
       clearTimeout(timer);
     };
   }, [open, cleanQuery, currentUserId]);
+
+  const contactIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of contacts) set.add(c.contact_user_id);
+    return set;
+  }, [contacts]);
 
   const users = useMemo(() => {
     const q = cleanQuery.toLowerCase();
@@ -165,30 +171,44 @@ export const NewChatModal: React.FC<NewChatModalProps> = ({
                 : 'No saved contacts yet. Enter someone’s exact @username to start a conversation.'}
             </p>
           ) : (
-            users.map((u) => (
-              <button
-                key={u.id}
-                type="button"
-                onClick={async () => {
-                  await onSelectUser(u.id);
-                  onClose();
-                }}
-                className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-[var(--cf-surface)] transition-colors"
-              >
-                <Avatar
-                  name={u.full_name}
-                  src={u.avatar_url}
-                  size="sm"
-                  isOnline={onlineUserIds.has(u.id)}
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{u.full_name}</p>
-                  <p className="truncate text-xs text-[var(--cf-muted)]">
-                    @{u.username}
-                  </p>
-                </div>
-              </button>
-            ))
+            users.map((u) => {
+              const hideOnline = Boolean(u.is_private_account) && !contactIds.has(u.id);
+              return (
+                <button
+                  key={u.id}
+                  type="button"
+                  onClick={async () => {
+                    await onSelectUser(u.id);
+                    onClose();
+                  }}
+                  className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-[var(--cf-surface)] transition-colors"
+                >
+                  <Avatar
+                    name={u.full_name}
+                    src={u.avatar_url}
+                    size="sm"
+                    isOnline={!hideOnline && onlineUserIds.has(u.id)}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <p className="truncate text-sm font-medium">{u.full_name}</p>
+                      {u.is_private_account && (
+                        <span
+                          title="Private account"
+                          className="inline-flex items-center gap-0.5 rounded-full border border-[var(--cf-border)] bg-[var(--cf-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cf-muted)]"
+                        >
+                          <Lock className="h-2.5 w-2.5" />
+                          <span>Private</span>
+                        </span>
+                      )}
+                    </div>
+                    <p className="truncate text-xs text-[var(--cf-muted)]">
+                      @{u.username}
+                    </p>
+                  </div>
+                </button>
+              );
+            })
           )}
         </div>
       </div>

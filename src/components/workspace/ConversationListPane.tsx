@@ -327,6 +327,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
               const isMuted = display.myMembership?.is_muted ?? false;
               const isOnline =
                 !display.isGroup &&
+                !display.isPendingRequest &&
                 Boolean(display.otherProfile && onlineUserIds.has(display.otherProfile.id));
               const typingNames = typingByConversation.get(conv.id) ?? [];
               const canDelete =

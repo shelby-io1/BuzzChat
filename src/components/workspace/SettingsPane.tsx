@@ -11,6 +11,7 @@ import {
   Copy,
   Download,
   Eye,
+  Globe,
   Info,
   LifeBuoy,
   Lock,
@@ -136,12 +137,14 @@ interface SettingsPaneProps {
   onSignOutRequest?: () => void;
   onOpenShareHandle?: () => void;
   onOpenArchived?: () => void;
+  onRefreshConversations?: () => Promise<void>;
   embedded?: boolean;
 }
 
 export const SettingsPane: React.FC<SettingsPaneProps> = ({
   onOpenShareHandle,
   onOpenArchived,
+  onRefreshConversations,
   embedded = false,
 }) => {
   const { user, profile, settings, updateUserSettings } = useAuth();
@@ -155,6 +158,7 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [updatingPassword, setUpdatingPassword] = useState(false);
   const [copiedAccountHandle, setCopiedAccountHandle] = useState(false);
+  const [updatingPrivacyMode, setUpdatingPrivacyMode] = useState(false);
 
   // Chats state
   const [chatFontSize, setChatFontSize] = useState<ChatFontSize>(readSavedFontSize);
@@ -223,6 +227,36 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
       theme: 'custom',
       custom_theme: config,
     });
+  };
+
+  const handleAccountPrivacyChange = async (nextPrivate: boolean) => {
+    const currentlyPrivate = settings?.is_private_account ?? false;
+    if (nextPrivate === currentlyPrivate || updatingPrivacyMode) return;
+    setUpdatingPrivacyMode(true);
+    try {
+      await updateUserSettings({ is_private_account: nextPrivate });
+      if (!nextPrivate && currentlyPrivate) {
+        await onRefreshConversations?.();
+        showToast(
+          'Account is now Public. Pending incoming requests were automatically accepted.',
+          'success'
+        );
+      } else {
+        showToast(
+          'Account is now Private. New chats will require your approval.',
+          'success'
+        );
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to update account privacy.';
+      showToast(
+        `${msg} Make sure the latest Account Privacy SQL migration has been run in Supabase.`,
+        'error'
+      );
+    } finally {
+      setUpdatingPrivacyMode(false);
+    }
   };
 
   const handleToggle = async (
@@ -440,7 +474,9 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
     {
       id: 'privacy',
       title: 'Privacy',
-      subtitle: 'Online status, read receipts, search & delete behavior',
+      subtitle: `${
+        settings?.is_private_account ? 'Private account' : 'Public account'
+      } · Online status, receipts & search`,
       icon: Eye,
     },
     {
@@ -699,6 +735,69 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
             <>
               <section className="p-4 space-y-3">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                  Account Privacy
+                </p>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      {
+                        isPrivate: false,
+                        title: 'Public',
+                        caption: 'Anyone can view & message you directly',
+                        icon: Globe,
+                      },
+                      {
+                        isPrivate: true,
+                        title: 'Private',
+                        caption: 'Requires chat request approval first',
+                        icon: Lock,
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    const isSelected =
+                      (settings?.is_private_account ?? false) === opt.isPrivate;
+                    return (
+                      <button
+                        key={opt.title}
+                        type="button"
+                        disabled={updatingPrivacyMode}
+                        onClick={() => void handleAccountPrivacyChange(opt.isPrivate)}
+                        className={`flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition-colors disabled:opacity-60 ${
+                          isSelected
+                            ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                            : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]'
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <Icon className="h-4 w-4" />
+                          {isSelected && <Check className="h-3.5 w-3.5" />}
+                        </div>
+                        <span className="text-xs font-semibold">{opt.title}</span>
+                        <span
+                          className={`text-[11px] leading-snug ${
+                            isSelected
+                              ? 'text-[var(--cf-accent-ink)]/85'
+                              : 'text-[var(--cf-muted)]'
+                          }`}
+                        >
+                          {opt.caption}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <p className="text-[11px] leading-relaxed text-[var(--cf-muted)]">
+                  {settings?.is_private_account
+                    ? 'Private mode: New people can only send 1 intro message until you accept. Your bio, online status, and 24h statuses stay hidden from non-connections. Switching to Public automatically accepts pending incoming requests.'
+                    : 'Public mode: Anyone can view your full profile, see your 24h statuses, and start messaging you right away without a request.'}
+                </p>
+              </section>
+
+              <section className="p-4 space-y-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
                   Visibility &amp; Receipts
                 </p>
                 <ToggleRow
@@ -737,11 +836,11 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                 <div className="flex items-start gap-2.5 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-3 text-xs text-[var(--cf-muted)]">
                   <Shield className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cf-accent)]" />
                   <p className="leading-relaxed">
-                    New chats from people outside your threads arrive as{' '}
+                    Switching from{' '}
                     <span className="font-medium text-[var(--cf-ink)]">
-                      Message Requests
-                    </span>
-                    , and all conversations are protected by Row Level Security.
+                      Public to Private
+                    </span>{' '}
+                    keeps your existing chats active—only new people will need to send a request. All conversations are protected by Row Level Security.
                   </p>
                 </div>
               </section>

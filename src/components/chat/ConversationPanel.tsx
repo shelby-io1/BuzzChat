@@ -354,7 +354,7 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
               src={display.avatarUrl}
               size="md"
               isGroup={display.isGroup}
-              isOnline={isOnline}
+              isOnline={!display.isPendingRequest && isOnline}
             />
             <div className="min-w-0">
               <h2 className="truncate font-serif-editorial text-base font-semibold text-[var(--cf-ink)]">

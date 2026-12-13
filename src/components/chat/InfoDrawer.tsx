@@ -4,9 +4,11 @@ import {
   Check,
   Download,
   FileText,
+  Lock,
   LogOut,
   MessageSquare,
   Pencil,
+  Send,
   Shield,
   ShieldOff,
   Trash2,
@@ -27,6 +29,7 @@ import type { Attachment, Contact, Conversation, ConversationMember, Profile } f
 interface InfoDrawerProps {
   open: boolean;
   conversation: Conversation | null;
+  conversations?: Conversation[];
   inspectedProfile: Profile | null;
   attachments: Attachment[];
   contactsMap: Map<string, Contact>;
@@ -42,6 +45,7 @@ interface InfoDrawerProps {
 export const InfoDrawer: React.FC<InfoDrawerProps> = ({
   open,
   conversation,
+  conversations = [],
   inspectedProfile,
   attachments,
   contactsMap,
@@ -135,9 +139,23 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
 
   if (!open) return null;
 
-  // Profile Inspection Mode (e.g. from Contacts pane when no conversation is targeted)
+  // Profile Inspection Mode (e.g. from Search pane when no conversation is targeted)
   if (!conversation && inspectedProfile) {
-    const isOnline = onlineUserIds.has(inspectedProfile.id);
+    const existingDirect = conversations.find(
+      (c) =>
+        c.type === 'direct' &&
+        c.members.some((m) => m.user_id === inspectedProfile.id)
+    );
+    const isConnected = Boolean(
+      existingDirect && existingDirect.request_status === 'accepted'
+    );
+    const isPending = Boolean(
+      existingDirect && existingDirect.request_status === 'pending'
+    );
+    const isPrivateAccount = Boolean(inspectedProfile.is_private_account);
+    const isPrivateLocked = isPrivateAccount && !isConnected;
+    const isOnline = !isPrivateLocked && onlineUserIds.has(inspectedProfile.id);
+
     return (
       <aside
         aria-label="Profile details"
@@ -145,7 +163,7 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
       >
         <div className="flex items-center justify-between border-b border-[var(--cf-border)] px-4 py-3.5">
           <h2 className="font-serif-editorial text-base font-semibold text-[var(--cf-ink)]">
-            Contact Details
+            Profile Details
           </h2>
           <button
             type="button"
@@ -165,29 +183,64 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
               size="xl"
               isOnline={isOnline}
             />
-            <h3 className="mt-3 font-serif-editorial text-lg font-semibold text-[var(--cf-ink)]">
-              {inspectedProfile.full_name}
-            </h3>
+            <div className="mt-3 flex items-center justify-center gap-1.5">
+              <h3 className="font-serif-editorial text-lg font-semibold text-[var(--cf-ink)]">
+                {inspectedProfile.full_name}
+              </h3>
+              {isPrivateAccount && (
+                <Lock
+                  className="h-3.5 w-3.5 text-[var(--cf-muted)]"
+                  aria-label="Private account"
+                />
+              )}
+            </div>
             <p className="text-xs text-[var(--cf-muted)]">
-              @{inspectedProfile.username} ·{' '}
-              {isOnline ? 'Online' : formatLastSeen(inspectedProfile.last_seen_at)}
+              @{inspectedProfile.username}
+              {isPrivateLocked
+                ? ' · Private account'
+                : ` · ${
+                    isOnline ? 'Online' : formatLastSeen(inspectedProfile.last_seen_at)
+                  }`}
             </p>
             <button
               type="button"
               onClick={() => void onStartDirectChat(inspectedProfile.id)}
-              className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[var(--cf-accent)] px-4 py-2 text-xs font-medium text-[#F5F0E5] hover:bg-[var(--cf-accent-hover)] transition-colors"
+              className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[var(--cf-accent)] px-4 py-2 text-xs font-medium text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] transition-colors"
             >
-              <MessageSquare className="h-3.5 w-3.5" />
-              <span>Send Message</span>
+              {isPrivateLocked ? (
+                <>
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{isPending ? 'View Request' : 'Send Request'}</span>
+                </>
+              ) : (
+                <>
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  <span>Send Message</span>
+                </>
+              )}
             </button>
           </div>
 
-          <div className="border-t border-[var(--cf-border)] pt-4">
-            <h4 className="text-xs font-semibold text-[var(--cf-muted)]">About</h4>
-            <p className="mt-1.5 text-sm leading-relaxed text-[var(--cf-ink)]">
-              {inspectedProfile.bio || 'No status bio set.'}
-            </p>
-          </div>
+          {isPrivateLocked ? (
+            <div className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-4 text-center space-y-2">
+              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-[var(--cf-surface)] text-[var(--cf-accent)]">
+                <Lock className="h-4 w-4" />
+              </div>
+              <p className="text-xs font-semibold text-[var(--cf-ink)]">
+                This account is private
+              </p>
+              <p className="text-xs leading-relaxed text-[var(--cf-muted)]">
+                Send a message request to chat and view their bio, online status, and 24h status updates once accepted.
+              </p>
+            </div>
+          ) : (
+            <div className="border-t border-[var(--cf-border)] pt-4">
+              <h4 className="text-xs font-semibold text-[var(--cf-muted)]">About</h4>
+              <p className="mt-1.5 text-sm leading-relaxed text-[var(--cf-ink)]">
+                {inspectedProfile.bio || 'No status bio set.'}
+              </p>
+            </div>
+          )}
         </div>
       </aside>
     );
@@ -366,6 +419,7 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
                 isGroup={display.isGroup}
                 isOnline={
                   !display.isGroup &&
+                  !display.isPendingRequest &&
                   Boolean(display.otherProfile && onlineUserIds.has(display.otherProfile.id))
                 }
               />
@@ -449,6 +503,11 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
                   <p className="mt-2.5 text-xs leading-relaxed text-[var(--cf-muted)]">
                     {conversation.description || 'No group description provided.'}
                   </p>
+                ) : display.isPendingRequest && display.otherProfile?.is_private_account ? (
+                  <div className="mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-[11px] text-[var(--cf-muted)]">
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--cf-accent)]" />
+                    <span>Private account — Bio unlocks after request is accepted.</span>
+                  </div>
                 ) : (
                   <p className="mt-2.5 text-xs leading-relaxed text-[var(--cf-muted)]">
                     {display.otherProfile?.bio || 'No status bio set.'}

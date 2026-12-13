@@ -1276,6 +1276,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 onSignOutRequest={() => setConfirmSignOut(true)}
                 onOpenShareHandle={() => setShareHandleOpen(true)}
                 onOpenArchived={() => handleSelectTab('archived')}
+                onRefreshConversations={loadConversations}
               />
             )}
           </div>
@@ -1390,6 +1391,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               <InfoDrawer
                 open={infoOpen}
                 conversation={activeConversation}
+                conversations={conversations}
                 inspectedProfile={inspectedProfile}
                 attachments={drawerAttachments}
                 contactsMap={contactsMap}

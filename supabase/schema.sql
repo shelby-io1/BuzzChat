@@ -15,8 +15,12 @@ create table if not exists public.profiles (
   last_seen_at timestamptz not null default now(),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  is_private_account boolean not null default false,
   constraint username_length check (char_length(username) >= 2 and char_length(username) <= 32)
 );
+
+alter table public.profiles
+  add column if not exists is_private_account boolean not null default false;
 
 create index if not exists idx_profiles_username_trgm on public.profiles using gin (username gin_trgm_ops);
 create index if not exists idx_profiles_full_name_trgm on public.profiles using gin (full_name gin_trgm_ops);
@@ -32,6 +36,7 @@ create table if not exists public.user_settings (
   show_read_receipts boolean not null default true,
   allow_search_by_name boolean not null default false,
   show_deleted_notice boolean not null default true,
+  is_private_account boolean not null default false,
   enter_to_send boolean not null default true,
   updated_at timestamptz not null default now()
 );
@@ -41,11 +46,19 @@ alter table public.user_settings
 alter table public.user_settings
   add column if not exists show_deleted_notice boolean not null default true;
 alter table public.user_settings
+  add column if not exists is_private_account boolean not null default false;
+alter table public.user_settings
   add column if not exists custom_theme jsonb;
 alter table public.user_settings
   drop constraint if exists user_settings_theme_check;
 alter table public.user_settings
   add constraint user_settings_theme_check check (theme in ('light', 'dark', 'system', 'custom'));
+
+update public.profiles p
+set is_private_account = coalesce(s.is_private_account, false)
+from public.user_settings s
+where s.user_id = p.id
+  and p.is_private_account is distinct from coalesce(s.is_private_account, false);
 
 -- 3. CONTACTS
 create table if not exists public.contacts (
@@ -225,6 +238,60 @@ as $$
   );
 $$;
 
+-- ACCOUNT PRIVACY HELPER & SYNC TRIGGER
+create or replace function public.is_account_private(p_user_id uuid)
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select coalesce(
+    (select s.is_private_account from public.user_settings s where s.user_id = p_user_id),
+    false
+  );
+$$;
+
+create or replace function public.sync_account_privacy_from_settings()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update public.profiles
+  set is_private_account = coalesce(new.is_private_account, false),
+      updated_at = now()
+  where id = new.user_id
+    and is_private_account is distinct from coalesce(new.is_private_account, false);
+
+  -- Switching from Private -> Public auto-accepts all pending incoming chat requests
+  if tg_op = 'UPDATE'
+     and coalesce(old.is_private_account, false) = true
+     and coalesce(new.is_private_account, false) = false then
+    update public.conversations c
+    set request_status = 'accepted',
+        updated_at = now()
+    where c.type = 'direct'
+      and c.request_status = 'pending'
+      and c.requested_by is distinct from new.user_id
+      and exists (
+        select 1
+        from public.conversation_members cm
+        where cm.conversation_id = c.id
+          and cm.user_id = new.user_id
+      );
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_user_settings_privacy_sync on public.user_settings;
+create trigger on_user_settings_privacy_sync
+  after insert or update of is_private_account on public.user_settings
+  for each row execute procedure public.sync_account_privacy_from_settings();
+
 -- ATOMIC CONVERSATION CREATION RPCS
 create or replace function public.create_direct_conversation(target_user_id uuid)
 returns uuid
@@ -237,6 +304,7 @@ declare
   v_existing_id uuid;
   v_new_id uuid;
   v_is_trusted boolean;
+  v_target_is_private boolean;
   v_status text;
   v_requested_by uuid;
   v_preview text;
@@ -259,7 +327,10 @@ begin
     return v_existing_id;
   end if;
 
-  -- Auto-accept only if the recipient already saved the caller in their contacts
+  -- Check if target account is Private (default false = Public)
+  v_target_is_private := public.is_account_private(target_user_id);
+
+  -- Auto-accept if target account is Public, OR target already saved caller in their contacts
   select exists (
     select 1
     from public.contacts
@@ -267,7 +338,7 @@ begin
       and contact_user_id = v_caller
   ) into v_is_trusted;
 
-  if v_is_trusted then
+  if (not v_target_is_private) or v_is_trusted then
     v_status := 'accepted';
     v_requested_by := null;
     v_preview := null;
@@ -860,7 +931,7 @@ create policy "message_deletions_delete_own"
   to authenticated
   using (user_id = auth.uid());
 
--- USER STATUSES POLICIES (Visible to self and accepted conversation partners)
+-- USER STATUSES POLICIES (Visible to self, everyone if author is Public, or accepted conversation partners if Private)
 drop policy if exists "statuses_select_connected" on public.user_statuses;
 create policy "statuses_select_connected"
   on public.user_statuses for select
@@ -869,6 +940,7 @@ create policy "statuses_select_connected"
     expires_at > now()
     and (
       user_id = auth.uid()
+      or not public.is_account_private(user_statuses.user_id)
       or exists (
         select 1
         from public.conversation_members m1
@@ -1171,7 +1243,45 @@ begin
   v_escaped := replace(replace(replace(v_clean, '\', '\\'), '%', '\%'), '_', '\_');
 
   return query
-  select p.*
+  select
+    p.id,
+    p.username,
+    p.full_name,
+    case
+      when coalesce(s.is_private_account, false)
+        and not exists (
+          select 1
+          from public.conversation_members m1
+          join public.conversation_members m2 on m2.conversation_id = m1.conversation_id
+          join public.conversations c on c.id = m1.conversation_id
+          where m1.user_id = v_caller
+            and m2.user_id = p.id
+            and c.type = 'direct'
+            and c.request_status = 'accepted'
+        )
+      then null::text
+      else p.email
+    end as email,
+    p.avatar_url,
+    case
+      when coalesce(s.is_private_account, false)
+        and not exists (
+          select 1
+          from public.conversation_members m1
+          join public.conversation_members m2 on m2.conversation_id = m1.conversation_id
+          join public.conversations c on c.id = m1.conversation_id
+          where m1.user_id = v_caller
+            and m2.user_id = p.id
+            and c.type = 'direct'
+            and c.request_status = 'accepted'
+        )
+      then ''::text
+      else p.bio
+    end as bio,
+    p.last_seen_at,
+    p.created_at,
+    p.updated_at,
+    coalesce(s.is_private_account, false) as is_private_account
   from public.profiles p
   left join public.user_settings s on s.user_id = p.id
   where p.id <> v_caller
@@ -1197,6 +1307,7 @@ grant usage, select on all sequences in schema public to authenticated, service_
 
 grant execute on function public.is_conversation_member(uuid, uuid) to authenticated;
 grant execute on function public.is_conversation_admin(uuid, uuid) to authenticated;
+grant execute on function public.is_account_private(uuid) to authenticated;
 grant execute on function public.create_direct_conversation(uuid) to authenticated;
 grant execute on function public.create_group_conversation(text, text, uuid[]) to authenticated;
 grant execute on function public.can_send_message_in_conversation(uuid, uuid, text) to authenticated;

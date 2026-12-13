@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Clock,
   Inbox,
+  Lock,
   MessageSquare,
   QrCode,
   Search,
@@ -196,6 +197,8 @@ export const SearchPane: React.FC<SearchPaneProps> = ({
               const isIncomingPending =
                 isPending && existing?.requested_by !== currentUserId;
               const isConnected = Boolean(existing && !isPending);
+              const isPrivateAccount = Boolean(user.is_private_account);
+              const isPrivateLocked = isPrivateAccount && !isConnected;
 
               return (
                 <div
@@ -211,19 +214,32 @@ export const SearchPane: React.FC<SearchPaneProps> = ({
                       name={user.full_name}
                       src={user.avatar_url}
                       size="md"
-                      isOnline={onlineUserIds.has(user.id)}
+                      isOnline={!isPrivateLocked && onlineUserIds.has(user.id)}
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-[var(--cf-ink)]">
-                        {user.full_name}
-                      </p>
+                      <div className="flex items-center gap-1.5">
+                        <p className="truncate text-sm font-semibold text-[var(--cf-ink)]">
+                          {user.full_name}
+                        </p>
+                        {isPrivateAccount && (
+                          <span title="Private account" aria-label="Private account">
+                            <Lock className="h-3 w-3 shrink-0 text-[var(--cf-muted)]" />
+                          </span>
+                        )}
+                      </div>
                       <p className="truncate text-xs text-[var(--cf-muted)]">
                         @{user.username}
                       </p>
-                      {user.bio && (
+                      {isPrivateLocked ? (
                         <p className="mt-0.5 truncate text-[11px] text-[var(--cf-muted)]/85">
-                          {user.bio}
+                          Private account
                         </p>
+                      ) : (
+                        user.bio && (
+                          <p className="mt-0.5 truncate text-[11px] text-[var(--cf-muted)]/85">
+                            {user.bio}
+                          </p>
+                        )
                       )}
                     </div>
                   </button>
@@ -237,7 +253,7 @@ export const SearchPane: React.FC<SearchPaneProps> = ({
                         ? 'border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]'
                         : isOutgoingPending
                           ? 'border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
-                          : 'bg-[var(--cf-accent)] text-[#F5F0E5] hover:bg-[var(--cf-accent-hover)]'
+                          : 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)]'
                     }`}
                   >
                     {isConnected ? (
@@ -255,10 +271,15 @@ export const SearchPane: React.FC<SearchPaneProps> = ({
                         <Inbox className="h-3.5 w-3.5" />
                         <span>Review</span>
                       </>
-                    ) : (
+                    ) : isPrivateAccount ? (
                       <>
                         <Send className="h-3.5 w-3.5" />
                         <span>{busyUserId === user.id ? 'Opening...' : 'Request'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        <span>{busyUserId === user.id ? 'Opening...' : 'Message'}</span>
                       </>
                     )}
                   </button>
