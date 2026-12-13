@@ -347,7 +347,14 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
         </div>
 
         {viewMode === 'chats' && (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            onWheel={(e) => {
+              if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                e.currentTarget.scrollLeft += e.deltaY;
+              }
+            }}
+            className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto"
+          >
             <button
               type="button"
               onClick={() => setFilterMode('all')}

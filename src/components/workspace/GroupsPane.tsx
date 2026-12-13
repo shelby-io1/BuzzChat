@@ -356,7 +356,14 @@ export const GroupsPane: React.FC<GroupsPaneProps> = ({
           />
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        <div
+          onWheel={(e) => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+              e.currentTarget.scrollLeft += e.deltaY;
+            }
+          }}
+          className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto"
+        >
           {(
             [
               { id: 'all', label: 'All', dot: unreadByKind.all > 0 },
@@ -372,7 +379,7 @@ export const GroupsPane: React.FC<GroupsPaneProps> = ({
                 key={pill.id}
                 type="button"
                 onClick={() => setFilter(pill.id)}
-                className={`relative inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                className={`relative inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
                   active
                     ? 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink,#F5F0E5)]'
                     : 'bg-[var(--cf-surface)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
