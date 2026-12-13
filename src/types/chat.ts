@@ -47,6 +47,7 @@ export interface UserSettings {
   show_read_receipts: boolean;
   allow_search_by_name: boolean;
   show_deleted_notice: boolean;
+  show_forwarded_label?: boolean;
   is_private_account?: boolean;
   chat_lock_pin_hash?: string | null;
   enter_to_send: boolean;

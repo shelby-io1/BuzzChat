@@ -275,6 +275,7 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
       | 'show_read_receipts'
       | 'allow_search_by_name'
       | 'show_deleted_notice'
+      | 'show_forwarded_label'
       | 'enter_to_send',
     value: boolean
   ) => {
@@ -837,6 +838,12 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                   description='Show "This message was deleted" when you delete for everyone. Turn off to remove silently.'
                   checked={settings?.show_deleted_notice ?? true}
                   onChange={(v) => handleToggle('show_deleted_notice', v)}
+                />
+                <ToggleRow
+                  label="Show forwarded label"
+                  description='Show a "Forwarded" tag on messages you forward. Turn off to forward cleanly without the tag.'
+                  checked={settings?.show_forwarded_label ?? true}
+                  onChange={(v) => handleToggle('show_forwarded_label', v)}
                 />
               </section>
 

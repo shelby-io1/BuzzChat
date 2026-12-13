@@ -700,9 +700,11 @@ export const messageService = {
     sourceMessage: Message;
     targetConversationIds: string[];
     senderId: string;
+    showForwardedLabel?: boolean;
   }): Promise<Message[]> {
     const supabase = getSupabaseClient();
     const { sourceMessage, targetConversationIds, senderId } = params;
+    const isForwarded = params.showForwardedLabel ?? true;
     const results: Message[] = [];
 
     // Pre-download attachment once if source message has media/document/voice
@@ -729,7 +731,7 @@ export const messageService = {
           question: sourceMessage.poll.question,
           options: sourceMessage.poll.options.map((o) => o.label),
           allowMultiple: sourceMessage.poll.allow_multiple,
-          isForwarded: true,
+          isForwarded,
         });
         results.push(forwardedPollMsg);
       } else {
@@ -745,7 +747,7 @@ export const messageService = {
           content: sourceMessage.content,
           messageType,
           file: cachedFile,
-          isForwarded: true,
+          isForwarded,
         });
         results.push(forwardedMsg);
       }

@@ -36,6 +36,7 @@ create table if not exists public.user_settings (
   show_read_receipts boolean not null default true,
   allow_search_by_name boolean not null default false,
   show_deleted_notice boolean not null default true,
+  show_forwarded_label boolean not null default true,
   is_private_account boolean not null default false,
   chat_lock_pin_hash text,
   enter_to_send boolean not null default true,
@@ -46,6 +47,8 @@ alter table public.user_settings
   add column if not exists allow_search_by_name boolean not null default false;
 alter table public.user_settings
   add column if not exists show_deleted_notice boolean not null default true;
+alter table public.user_settings
+  add column if not exists show_forwarded_label boolean not null default true;
 alter table public.user_settings
   add column if not exists is_private_account boolean not null default false;
 alter table public.user_settings

@@ -1494,6 +1494,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         sourceMessage: messageToForward,
         targetConversationIds,
         senderId: currentUserId,
+        showForwardedLabel: settings?.show_forwarded_label ?? true,
       });
 
       if (activeConversationId) {
