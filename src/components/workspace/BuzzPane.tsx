@@ -680,37 +680,13 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
 
           <div className="flex items-center gap-1.5">
             {!statusMissingTable && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStatusTextDraft('');
-                    setStatusImageFile(null);
-                    setStatusComposerMode('text');
-                  }}
-                  title="New text status"
-                  aria-label="Post a text status"
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
-                >
-                  <Pencil className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => statusImageInputRef.current?.click()}
-                  title="New photo status"
-                  aria-label="Post a photo status"
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
-                >
-                  <Camera className="h-4 w-4" />
-                </button>
-                <input
-                  ref={statusImageInputRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={handlePickStatusPhoto}
-                  className="hidden"
-                />
-              </>
+              <input
+                ref={statusImageInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handlePickStatusPhoto}
+                className="hidden"
+              />
             )}
             <button
               type="button"
