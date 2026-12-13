@@ -176,6 +176,21 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
   );
   const [postingStatus, setPostingStatus] = useState(false);
   const [viewerUserId, setViewerUserId] = useState<string | null>(null);
+  const [statusAddOpen, setStatusAddOpen] = useState(false);
+
+  useEffect(() => {
+    if (!statusAddOpen) return;
+    const handleClose = () => setStatusAddOpen(false);
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setStatusAddOpen(false);
+    };
+    window.addEventListener('click', handleClose);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('click', handleClose);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [statusAddOpen]);
 
   // --- X-Style Buzz Feed State ---
   const [posts, setPosts] = useState<BuzzPost[]>([]);
@@ -722,51 +737,104 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
               className="border-b border-[var(--cf-border)] px-3 py-2"
             >
               <div className="flex items-start gap-3.5 overflow-x-auto px-1 py-1.5">
-                {/* My Status Circle */}
-                <div className="flex w-16 shrink-0 flex-col items-center gap-1">
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (myStatuses.length > 0) {
-                          void loadStatuses();
-                          setViewerUserId(currentUserId);
-                        } else {
-                          setStatusComposerMode('text');
+                {/* My Status Circle + Sliding Camera & Write Actions */}
+                <div
+                  className="flex shrink-0 items-start"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex w-16 shrink-0 flex-col items-center gap-1">
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (myStatuses.length > 0) {
+                            setStatusAddOpen(false);
+                            void loadStatuses();
+                            setViewerUserId(currentUserId);
+                          } else {
+                            setStatusAddOpen((prev) => !prev);
+                          }
+                        }}
+                        className={`flex h-12 w-12 items-center justify-center rounded-full p-0.5 leading-none transition-transform active:scale-95 ${
+                          myStatuses.length > 0
+                            ? 'ring-2 ring-[var(--cf-accent)]'
+                            : 'ring-1 ring-[var(--cf-border)]'
+                        }`}
+                        aria-label={
+                          myStatuses.length > 0 ? 'View your status' : 'Add a status'
                         }
-                      }}
-                      className={`flex h-12 w-12 items-center justify-center rounded-full p-0.5 leading-none transition-transform active:scale-95 ${
-                        myStatuses.length > 0
-                          ? 'ring-2 ring-[var(--cf-accent)]'
-                          : 'ring-1 ring-[var(--cf-border)]'
-                      }`}
-                      aria-label={
-                        myStatuses.length > 0 ? 'View your status' : 'Add a status'
-                      }
-                    >
-                      <Avatar
-                        name={currentProfile?.full_name || 'Me'}
-                        src={currentProfile?.avatar_url}
-                        size="md"
-                      />
-                    </button>
+                      >
+                        <Avatar
+                          name={currentProfile?.full_name || 'Me'}
+                          src={currentProfile?.avatar_url}
+                          size="md"
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStatusAddOpen((prev) => !prev)}
+                        title={statusAddOpen ? 'Close options' : 'Add status'}
+                        aria-label={statusAddOpen ? 'Close status options' : 'Add new status'}
+                        aria-expanded={statusAddOpen}
+                        className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--cf-accent)] text-[var(--cf-accent-ink)] ring-2 ring-[var(--cf-surface)] hover:bg-[var(--cf-accent-hover)] transition-colors"
+                      >
+                        <Plus
+                          className={`h-3 w-3 transition-transform duration-200 ${
+                            statusAddOpen ? 'rotate-45' : ''
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    <span className="w-full truncate text-center text-[11px] font-medium text-[var(--cf-ink)]">
+                      My Status
+                    </span>
+                  </div>
+
+                  {/* Sliding Camera & Write Options */}
+                  <div
+                    aria-hidden={!statusAddOpen}
+                    className={`flex items-start overflow-hidden transition-all duration-200 ease-out ${
+                      statusAddOpen
+                        ? 'ml-2 max-w-[148px] gap-2.5 px-0.5 py-0.5 -my-0.5 opacity-100 translate-x-0'
+                        : 'ml-0 max-w-0 gap-0 opacity-0 -translate-x-3 pointer-events-none'
+                    }`}
+                  >
                     <button
                       type="button"
+                      tabIndex={statusAddOpen ? 0 : -1}
                       onClick={() => {
+                        setStatusAddOpen(false);
+                        statusImageInputRef.current?.click();
+                      }}
+                      className="flex w-14 shrink-0 flex-col items-center gap-1 group"
+                    >
+                      <span className="flex h-12 w-12 items-center justify-center rounded-full border border-[var(--cf-accent)]/40 bg-[var(--cf-accent)]/12 text-[var(--cf-accent)] transition-all group-hover:scale-105 group-hover:bg-[var(--cf-accent)] group-hover:text-[var(--cf-accent-ink)]">
+                        <Camera className="h-5 w-5" />
+                      </span>
+                      <span className="text-[11px] font-medium text-[var(--cf-ink)]">
+                        Camera
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      tabIndex={statusAddOpen ? 0 : -1}
+                      onClick={() => {
+                        setStatusAddOpen(false);
                         setStatusTextDraft('');
                         setStatusImageFile(null);
                         setStatusComposerMode('text');
                       }}
-                      title="Add status"
-                      aria-label="Add new status"
-                      className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--cf-accent)] text-[var(--cf-accent-ink)] ring-2 ring-[var(--cf-surface)] hover:bg-[var(--cf-accent-hover)]"
+                      className="flex w-14 shrink-0 flex-col items-center gap-1 group"
                     >
-                      <Plus className="h-3 w-3" />
+                      <span className="flex h-12 w-12 items-center justify-center rounded-full border border-[var(--cf-accent)]/40 bg-[var(--cf-accent)]/12 text-[var(--cf-accent)] transition-all group-hover:scale-105 group-hover:bg-[var(--cf-accent)] group-hover:text-[var(--cf-accent-ink)]">
+                        <Pencil className="h-5 w-5" />
+                      </span>
+                      <span className="text-[11px] font-medium text-[var(--cf-ink)]">
+                        Write
+                      </span>
                     </button>
                   </div>
-                  <span className="w-full truncate text-center text-[11px] font-medium text-[var(--cf-ink)]">
-                    My Status
-                  </span>
                 </div>
 
                 {/* Other Users' Status Circles */}
