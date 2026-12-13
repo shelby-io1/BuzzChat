@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
+  Check,
+  ChevronDown,
   Globe,
   Hash,
   Heart,
@@ -25,6 +27,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { getConversationDisplay } from '../../utils/conversationHelpers';
 import type {
   BuzzPost,
+  BuzzVisibility,
   Contact,
   Conversation,
   Profile,
@@ -202,7 +205,29 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
   );
   const [activeHashtag, setActiveHashtag] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  const [postVisibility, setPostVisibility] = useState<BuzzVisibility>(
+    isPrivateAccount ? 'connections' : 'public'
+  );
+  const [audienceMenuOpen, setAudienceMenuOpen] = useState(false);
   const [postingBuzz, setPostingBuzz] = useState(false);
+
+  useEffect(() => {
+    setPostVisibility(isPrivateAccount ? 'connections' : 'public');
+  }, [isPrivateAccount]);
+
+  useEffect(() => {
+    if (!audienceMenuOpen) return;
+    const handleClose = () => setAudienceMenuOpen(false);
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAudienceMenuOpen(false);
+    };
+    window.addEventListener('click', handleClose);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('click', handleClose);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [audienceMenuOpen]);
 
   // Inline replies
   const [expandedPostId, setExpandedPostId] = useState<string | null>(null);
@@ -470,7 +495,11 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
     if (!trimmed || postingBuzz || trimmed.length > MAX_BUZZ_LENGTH) return;
     setPostingBuzz(true);
     try {
-      const created = await buzzService.createPost(currentUserId, trimmed);
+      const created = await buzzService.createPost(
+        currentUserId,
+        trimmed,
+        postVisibility
+      );
       setPosts((prev) => [created, ...prev]);
       setDraft('');
       showToast('Buzz posted!', 'success');
@@ -871,19 +900,88 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
                 />
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--cf-border)]/70 pt-2.5">
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-0.5 text-[11px] text-[var(--cf-muted)]">
-                    {isPrivateAccount ? (
-                      <>
-                        <Lock className="h-3 w-3 text-[var(--cf-accent)]" />
-                        <span>Connections only</span>
-                      </>
-                    ) : (
-                      <>
-                        <Globe className="h-3 w-3 text-[var(--cf-accent)]" />
-                        <span>Public · Everyone</span>
-                      </>
+                  <div
+                    className="relative"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setAudienceMenuOpen((prev) => !prev)}
+                      aria-haspopup="menu"
+                      aria-expanded={audienceMenuOpen}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1 text-[11px] font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+                    >
+                      {postVisibility === 'connections' ? (
+                        <>
+                          <Lock className="h-3 w-3 text-[var(--cf-accent)]" />
+                          <span>Connections only</span>
+                        </>
+                      ) : (
+                        <>
+                          <Globe className="h-3 w-3 text-[var(--cf-accent)]" />
+                          <span>Public · Everyone</span>
+                        </>
+                      )}
+                      <ChevronDown className="h-3 w-3 text-[var(--cf-muted)]" />
+                    </button>
+
+                    {audienceMenuOpen && (
+                      <div
+                        role="menu"
+                        className="absolute left-0 top-8 z-30 w-60 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-1.5 shadow-xl"
+                      >
+                        <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                          Who can see this Buzz?
+                        </p>
+                        {(
+                          [
+                            {
+                              id: 'public',
+                              label: 'Public · Everyone',
+                              desc: 'Visible to all BuzzChat users',
+                              icon: Globe,
+                            },
+                            {
+                              id: 'connections',
+                              label: 'Connections only',
+                              desc: 'Only people in your accepted chats',
+                              icon: Lock,
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const Icon = opt.icon;
+                          const selected = postVisibility === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setPostVisibility(opt.id);
+                                setAudienceMenuOpen(false);
+                              }}
+                              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--cf-surface)] transition-colors"
+                            >
+                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]">
+                                <Icon className="h-3.5 w-3.5" />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-semibold text-[var(--cf-ink)]">
+                                  {opt.label}
+                                </p>
+                                <p className="text-[10px] text-[var(--cf-muted)]">
+                                  {opt.desc}
+                                </p>
+                              </div>
+                              {selected && (
+                                <Check className="h-3.5 w-3.5 shrink-0 text-[var(--cf-accent)]" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
                     )}
-                  </span>
+                  </div>
 
                   <div className="flex items-center gap-2.5">
                     {draft.length > 0 && (
@@ -1119,6 +1217,15 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
                             >
                               {formatRelativeTime(post.created_at)}
                             </time>
+                            {post.visibility === 'connections' && (
+                              <span
+                                title="Visible to connections only"
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cf-muted)]"
+                              >
+                                <Lock className="h-2.5 w-2.5" />
+                                <span>Connections</span>
+                              </span>
+                            )}
                           </div>
 
                           {canDeleteItem && (

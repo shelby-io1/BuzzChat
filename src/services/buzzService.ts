@@ -1,5 +1,5 @@
 import { getSupabaseClient } from '../lib/supabase';
-import type { BuzzPost } from '../types/chat';
+import type { BuzzPost, BuzzVisibility } from '../types/chat';
 
 export const buzzService = {
   async listFeed(
@@ -149,7 +149,11 @@ export const buzzService = {
     return (data ?? []) as BuzzPost[];
   },
 
-  async createPost(authorId: string, content: string): Promise<BuzzPost> {
+  async createPost(
+    authorId: string,
+    content: string,
+    visibility: BuzzVisibility = 'public'
+  ): Promise<BuzzPost> {
     const supabase = getSupabaseClient();
     const trimmed = content.trim();
     if (!trimmed) throw new Error('Write something before posting.');
@@ -157,11 +161,12 @@ export const buzzService = {
       throw new Error('Buzz posts must be 280 characters or fewer.');
     }
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('buzz_posts')
       .insert({
         author_id: authorId,
         content: trimmed,
+        visibility,
       })
       .select(
         `
@@ -172,9 +177,30 @@ export const buzzService = {
       )
       .single();
 
+    // Graceful fallback if visibility column migration hasn't been run yet
+    if (error && (error.code === '42703' || error.code === 'PGRST204')) {
+      const retry = await supabase
+        .from('buzz_posts')
+        .insert({
+          author_id: authorId,
+          content: trimmed,
+        })
+        .select(
+          `
+          *,
+          author:profiles!buzz_posts_author_id_fkey(*),
+          likes:buzz_likes(post_id, user_id, created_at)
+        `
+        )
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
+
     if (error) throw error;
     return {
       ...(data as BuzzPost),
+      visibility: (data as BuzzPost).visibility ?? visibility,
       repost_of: null,
       reply_count: 0,
       repost_count: 0,

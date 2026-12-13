@@ -226,12 +226,16 @@ create table if not exists public.buzz_posts (
   parent_id uuid references public.buzz_posts(id) on delete cascade,
   repost_of_id uuid references public.buzz_posts(id) on delete cascade,
   content text not null default '',
+  visibility text not null default 'public' check (visibility in ('public', 'connections')),
   created_at timestamptz not null default now(),
   constraint buzz_content_length check (char_length(content) <= 280),
   constraint buzz_content_or_repost check (
     char_length(trim(content)) > 0 or repost_of_id is not null
   )
 );
+
+alter table public.buzz_posts
+  add column if not exists visibility text not null default 'public';
 
 create index if not exists idx_buzz_posts_feed
   on public.buzz_posts (created_at desc)
@@ -1160,12 +1164,29 @@ create policy "status_views_update_own"
   using (viewer_id = auth.uid())
   with check (viewer_id = auth.uid());
 
--- BUZZ POSTS POLICIES (Public accounts visible to everyone; Private accounts only to accepted connections)
+-- BUZZ POSTS POLICIES (Per-post visibility: 'public' = everyone not blocked; 'connections' = accepted chats only)
 drop policy if exists "buzz_posts_select_visible" on public.buzz_posts;
 create policy "buzz_posts_select_visible"
   on public.buzz_posts for select
   to authenticated
-  using (public.can_view_user_content(author_id, auth.uid()));
+  using (
+    author_id = auth.uid()
+    or (
+      not public.is_blocked_between(author_id, auth.uid())
+      and (
+        coalesce(visibility, 'public') = 'public'
+        or exists (
+          select 1
+          from public.conversation_members m1
+          join public.conversation_members m2 on m2.conversation_id = m1.conversation_id
+          join public.conversations c on c.id = m1.conversation_id
+          where m1.user_id = auth.uid()
+            and m2.user_id = buzz_posts.author_id
+            and c.request_status = 'accepted'
+        )
+      )
+    )
+  );
 
 drop policy if exists "buzz_posts_insert_own" on public.buzz_posts;
 create policy "buzz_posts_insert_own"
@@ -1188,7 +1209,24 @@ create policy "buzz_likes_select_visible"
     exists (
       select 1 from public.buzz_posts p
       where p.id = post_id
-        and public.can_view_user_content(p.author_id, auth.uid())
+        and (
+          p.author_id = auth.uid()
+          or (
+            not public.is_blocked_between(p.author_id, auth.uid())
+            and (
+              coalesce(p.visibility, 'public') = 'public'
+              or exists (
+                select 1
+                from public.conversation_members m1
+                join public.conversation_members m2 on m2.conversation_id = m1.conversation_id
+                join public.conversations c on c.id = m1.conversation_id
+                where m1.user_id = auth.uid()
+                  and m2.user_id = p.author_id
+                  and c.request_status = 'accepted'
+              )
+            )
+          )
+        )
     )
   );
 
