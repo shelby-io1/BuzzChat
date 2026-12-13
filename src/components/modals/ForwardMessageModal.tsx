@@ -46,15 +46,10 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose, forwarding]);
 
-  const isPollMessage = Boolean(message?.poll);
-
   const eligibleConversations = useMemo(() => {
     const q = query.trim().toLowerCase();
     return conversations
       .filter((conv) => {
-        if (isPollMessage && conv.type !== 'group') {
-          return false;
-        }
         if (conv.type === 'direct' && conv.request_status === 'pending') {
           return false;
         }
@@ -83,7 +78,7 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
           new Date(b.conv.last_message_at).getTime() -
           new Date(a.conv.last_message_at).getTime()
       );
-  }, [conversations, contactsMap, currentUserId, blockedUserIds, query, isPollMessage]);
+  }, [conversations, contactsMap, currentUserId, blockedUserIds, query]);
 
   if (!open || !message) return null;
 
@@ -144,9 +139,7 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
                 Forward Message
               </h2>
               <p className="text-[11px] text-[var(--cf-muted)]">
-                {isPollMessage
-                  ? 'Polls can only be forwarded to group chats'
-                  : 'Select one or more chats or groups'}
+                Select one or more chats or groups
               </p>
             </div>
           </div>
@@ -180,7 +173,7 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={isPollMessage ? 'Search groups...' : 'Search chats and groups...'}
+              placeholder="Search chats and groups..."
               className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] py-2 pl-8.5 pr-3 text-xs text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--cf-accent)]"
             />
           </div>
@@ -190,7 +183,7 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 space-y-1">
           {eligibleConversations.length === 0 ? (
             <div className="py-10 text-center text-xs text-[var(--cf-muted)]">
-              {isPollMessage ? 'No group chats found.' : 'No matching chats found.'}
+              No matching chats found.
             </div>
           ) : (
             eligibleConversations.map(({ conv, display }) => {

@@ -906,20 +906,16 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
             submitLabel={display.isOutgoingRequest ? 'Send Request' : 'Send'}
             onTyping={display.isOutgoingRequest ? () => {} : onTyping}
             onSend={handleSend}
-            onCreatePoll={
-              display.isGroup
-                ? async ({ question, options, allowMultiple }) => {
-                    const targetReplyId = replyingTo?.id ?? null;
-                    setReplyingTo(null);
-                    await onCreatePoll({
-                      question,
-                      options,
-                      allowMultiple,
-                      replyToId: targetReplyId,
-                    });
-                  }
-                : undefined
-            }
+            onCreatePoll={async ({ question, options, allowMultiple }) => {
+              const targetReplyId = replyingTo?.id ?? null;
+              setReplyingTo(null);
+              await onCreatePoll({
+                question,
+                options,
+                allowMultiple,
+                replyToId: targetReplyId,
+              });
+            }}
           />
         </>
       )}
