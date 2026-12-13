@@ -11,6 +11,7 @@ interface StatusViewerModalProps {
   currentUserId: string;
   onClose: () => void;
   onViewed: (statusId: string) => void;
+  onRefreshViews?: () => Promise<void> | void;
   onDelete: (statusId: string) => Promise<void>;
   onReplyToStatus: (authorId: string, status: UserStatus, replyText: string) => Promise<void>;
 }
@@ -24,6 +25,7 @@ export const StatusViewerModal: React.FC<StatusViewerModalProps> = ({
   currentUserId,
   onClose,
   onViewed,
+  onRefreshViews,
   onDelete,
   onReplyToStatus,
 }) => {
@@ -253,7 +255,13 @@ export const StatusViewerModal: React.FC<StatusViewerModalProps> = ({
             <div>
               <button
                 type="button"
-                onClick={() => setShowViewers((prev) => !prev)}
+                onClick={() => {
+                  setShowViewers((prev) => {
+                    const next = !prev;
+                    if (next) void onRefreshViews?.();
+                    return next;
+                  });
+                }}
                 className="mx-auto flex items-center gap-1.5 text-xs font-medium text-[#E9E2D0]/90 hover:text-white"
               >
                 <Eye className="h-4 w-4 text-[#A7C496]" />

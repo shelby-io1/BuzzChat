@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Archive,
   ArchiveRestore,
@@ -100,7 +101,12 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
 }) => {
   // 'all' | 'unread' | 'favorites' | 'requests' | 'list:<id>'
   const [filterMode, setFilterMode] = useState<string>('all');
-  const [openMenu, setOpenMenu] = useState<{ id: string; flipUp: boolean } | null>(null);
+  const [openMenu, setOpenMenu] = useState<{
+    id: string;
+    top: number;
+    left: number;
+    maxHeight: number;
+  } | null>(null);
 
   // Reset custom list filter if that list was deleted
   useEffect(() => {
@@ -512,7 +518,12 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
       )}
 
       {/* Conversation List */}
-      <div className="flex-1 overflow-y-auto">
+      <div
+        onScroll={() => {
+          if (openMenu) setOpenMenu(null);
+        }}
+        className="flex-1 overflow-y-auto"
+      >
         {loading ? (
           <div className="space-y-1 p-3">
             {Array.from({ length: 6 }).map((_, idx) => (
@@ -706,11 +717,30 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (openMenu?.id === conv.id) {
+                          setOpenMenu(null);
+                          return;
+                        }
                         const rect = e.currentTarget.getBoundingClientRect();
-                        const flipUp = rect.bottom + 370 > window.innerHeight;
-                        setOpenMenu((prev) =>
-                          prev?.id === conv.id ? null : { id: conv.id, flipUp }
+                        const menuW = 196;
+                        const estimatedH = 385;
+                        const pad = 8;
+                        const left = Math.max(
+                          pad,
+                          Math.min(rect.right - menuW, window.innerWidth - menuW - pad)
                         );
+                        const spaceBelow = window.innerHeight - rect.bottom - pad - 4;
+                        const spaceAbove = rect.top - pad - 4;
+                        let top: number;
+                        let maxHeight: number;
+                        if (spaceBelow >= estimatedH || spaceBelow >= spaceAbove) {
+                          top = rect.bottom + 4;
+                          maxHeight = Math.max(160, Math.min(estimatedH, spaceBelow));
+                        } else {
+                          maxHeight = Math.max(160, Math.min(estimatedH, spaceAbove));
+                          top = Math.max(pad, rect.top - maxHeight - 4);
+                        }
+                        setOpenMenu({ id: conv.id, top, left, maxHeight });
                       }}
                       aria-label={`Actions for ${display.title}`}
                       className="rounded-md p-1.5 text-[var(--cf-muted)] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)] transition-opacity"
@@ -718,14 +748,19 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                       <MoreVertical className="h-4 w-4" />
                     </button>
 
-                    {menuIsOpen && (
-                      <div
-                        role="menu"
-                        onClick={(e) => e.stopPropagation()}
-                        className={`absolute right-0 z-40 max-h-[75vh] w-48 overflow-y-auto rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] py-1 shadow-xl ${
-                          openMenu.flipUp ? 'bottom-8' : 'top-8'
-                        }`}
-                      >
+                    {menuIsOpen &&
+                      createPortal(
+                        <div
+                          role="menu"
+                          onClick={(e) => e.stopPropagation()}
+                          style={{
+                            position: 'fixed',
+                            top: `${openMenu.top}px`,
+                            left: `${openMenu.left}px`,
+                            maxHeight: `${openMenu.maxHeight}px`,
+                          }}
+                          className="z-50 w-48 overflow-y-auto rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] py-1 shadow-xl"
+                        >
                         {/* 1. Pin chat */}
                         <button
                           type="button"
@@ -906,8 +941,9 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                             </>
                           )}
                         </button>
-                      </div>
-                    )}
+                      </div>,
+                        document.body
+                      )}
                   </div>
                 </div>
               );

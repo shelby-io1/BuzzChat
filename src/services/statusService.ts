@@ -85,18 +85,22 @@ export const statusService = {
     return { ...(data as UserStatus), views: [] };
   },
 
-  async markStatusViewed(statusId: string, viewerId: string): Promise<void> {
+  async markStatusViewed(statusId: string, viewerId: string): Promise<boolean> {
     const supabase = getSupabaseClient();
-    await supabase
+    const { error } = await supabase
       .from('status_views')
-      .upsert(
-        {
-          status_id: statusId,
-          viewer_id: viewerId,
-          viewed_at: new Date().toISOString(),
-        },
-        { onConflict: 'status_id,viewer_id', ignoreDuplicates: true }
-      );
+      .insert({
+        status_id: statusId,
+        viewer_id: viewerId,
+        viewed_at: new Date().toISOString(),
+      });
+
+    // 23505 = unique_violation (viewer already counted on this status)
+    if (error && error.code !== '23505') {
+      console.error('Failed to record status view:', error);
+      return false;
+    }
+    return true;
   },
 
   async deleteStatus(statusId: string): Promise<void> {

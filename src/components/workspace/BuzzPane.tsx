@@ -239,7 +239,7 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
     void loadFeed(false);
   }, [loadStatuses, loadFeed]);
 
-  // Realtime listener for 24h statuses
+  // Realtime listener for 24h statuses & status views
   useEffect(() => {
     const client = supabase;
     if (!client || !currentUserId) return;
@@ -248,6 +248,13 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'user_statuses' },
+        () => {
+          void loadStatuses();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'status_views' },
         () => {
           void loadStatuses();
         }
@@ -403,7 +410,8 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
 
   const handleStatusViewed = useCallback(
     (statusId: string) => {
-      void statusService.markStatusViewed(statusId, currentUserId).then(() => {
+      void statusService.markStatusViewed(statusId, currentUserId).then((ok) => {
+        if (!ok) return;
         setStatuses((prev) =>
           prev.map((s) => {
             if (s.id !== statusId) return s;
@@ -721,6 +729,7 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
                       type="button"
                       onClick={() => {
                         if (myStatuses.length > 0) {
+                          void loadStatuses();
                           setViewerUserId(currentUserId);
                         } else {
                           setStatusComposerMode('text');
@@ -1508,6 +1517,7 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
         currentUserId={currentUserId}
         onClose={() => setViewerUserId(null)}
         onViewed={handleStatusViewed}
+        onRefreshViews={loadStatuses}
         onDelete={handleDeleteStatus}
         onReplyToStatus={onReplyToStatus}
       />

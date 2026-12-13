@@ -1153,6 +1153,13 @@ create policy "status_views_insert_own"
   to authenticated
   with check (viewer_id = auth.uid());
 
+drop policy if exists "status_views_update_own" on public.status_views;
+create policy "status_views_update_own"
+  on public.status_views for update
+  to authenticated
+  using (viewer_id = auth.uid())
+  with check (viewer_id = auth.uid());
+
 -- BUZZ POSTS POLICIES (Public accounts visible to everyone; Private accounts only to accepted connections)
 drop policy if exists "buzz_posts_select_visible" on public.buzz_posts;
 create policy "buzz_posts_select_visible"
@@ -1404,6 +1411,11 @@ end $$;
 do $$
 begin
   alter publication supabase_realtime add table public.user_statuses;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.status_views;
 exception when duplicate_object then null;
 end $$;
 
