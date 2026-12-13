@@ -353,7 +353,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
         </div>
 
         {viewMode === 'chats' && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => setFilterMode('all')}
@@ -723,22 +723,21 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                         }
                         const rect = e.currentTarget.getBoundingClientRect();
                         const menuW = 196;
-                        const estimatedH = 385;
+                        const estimatedH = 330;
                         const pad = 8;
+                        const maxHeight = Math.max(200, window.innerHeight - pad * 2);
+                        const effectiveH = Math.min(estimatedH, maxHeight);
                         const left = Math.max(
                           pad,
                           Math.min(rect.right - menuW, window.innerWidth - menuW - pad)
                         );
-                        const spaceBelow = window.innerHeight - rect.bottom - pad - 4;
-                        const spaceAbove = rect.top - pad - 4;
-                        let top: number;
-                        let maxHeight: number;
-                        if (spaceBelow >= estimatedH || spaceBelow >= spaceAbove) {
-                          top = rect.bottom + 4;
-                          maxHeight = Math.max(160, Math.min(estimatedH, spaceBelow));
-                        } else {
-                          maxHeight = Math.max(160, Math.min(estimatedH, spaceAbove));
-                          top = Math.max(pad, rect.top - maxHeight - 4);
+                        let top = rect.bottom + 4;
+                        if (top + effectiveH > window.innerHeight - pad) {
+                          const aboveTop = rect.top - effectiveH - 4;
+                          top =
+                            aboveTop >= pad
+                              ? aboveTop
+                              : Math.max(pad, window.innerHeight - effectiveH - pad);
                         }
                         setOpenMenu({ id: conv.id, top, left, maxHeight });
                       }}
@@ -769,7 +768,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                             setOpenMenu(null);
                             onTogglePin(conv.id, isPinned);
                           }}
-                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                          className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
                         >
                           {isPinned ? (
                             <PinOff className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
@@ -787,7 +786,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                             setOpenMenu(null);
                             onToggleFavorite(conv.id, isFavorite);
                           }}
-                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                          className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
                         >
                           <Star
                             className={`h-3.5 w-3.5 ${
@@ -809,7 +808,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                             setOpenMenu(null);
                             onOpenAddToList(conv);
                           }}
-                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                          className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
                         >
                           <ListPlus className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
                           <span>Add to list</span>
@@ -823,7 +822,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                             setOpenMenu(null);
                             onToggleMute(conv.id, isMuted);
                           }}
-                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                          className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
                         >
                           {isMuted ? (
                             <Bell className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
@@ -841,7 +840,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                             setOpenMenu(null);
                             onToggleArchive(conv.id, isArchived);
                           }}
-                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                          className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
                         >
                           {isArchived ? (
                             <ArchiveRestore className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
@@ -859,7 +858,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                             setOpenMenu(null);
                             onToggleLock(conv.id, isLocked);
                           }}
-                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                          className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
                         >
                           {isLocked ? (
                             <Unlock className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
@@ -879,7 +878,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                             setOpenMenu(null);
                             onOpenInfo(conv.id);
                           }}
-                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                          className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
                         >
                           <Info className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
                           <span>Info</span>
@@ -895,7 +894,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                             setOpenMenu(null);
                             onRequestClearChat(conv);
                           }}
-                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                          className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
                         >
                           <Eraser className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
                           <span>Clear chat</span>
@@ -910,7 +909,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                               setOpenMenu(null);
                               onToggleBlockUser(otherUserId, display.title, isBlocked);
                             }}
-                            className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-danger)] hover:bg-[var(--cf-danger-bg)]"
+                            className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs text-[var(--cf-danger)] hover:bg-[var(--cf-danger-bg)]"
                           >
                             <Ban className="h-3.5 w-3.5" />
                             <span>{isBlocked ? 'Unblock' : 'Block'}</span>
