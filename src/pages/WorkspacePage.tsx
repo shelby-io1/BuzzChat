@@ -7,6 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { authService } from '../services/authService';
 import { chatControlService } from '../services/chatControlService';
+import { communityService } from '../services/communityService';
 import { contactService } from '../services/contactService';
 import { conversationService } from '../services/conversationService';
 import { messageService } from '../services/messageService';
@@ -15,6 +16,7 @@ import {
   ConversationListPane,
   type ChatListViewMode,
 } from '../components/workspace/ConversationListPane';
+import { GroupsPane } from '../components/workspace/GroupsPane';
 import { CallsPane } from '../components/workspace/CallsPane';
 import { BuzzPane } from '../components/workspace/BuzzPane';
 import { SearchPane } from '../components/workspace/SearchPane';
@@ -24,6 +26,7 @@ import { InfoDrawer } from '../components/chat/InfoDrawer';
 import { CallModal } from '../components/modals/CallModal';
 import { ChatListsModal } from '../components/modals/ChatListsModal';
 import { ChatLockPinModal } from '../components/modals/ChatLockPinModal';
+import { CreateCommunityModal } from '../components/modals/CreateCommunityModal';
 import { ForwardMessageModal } from '../components/modals/ForwardMessageModal';
 import { MediaLightbox } from '../components/modals/MediaLightbox';
 import { NewChatModal } from '../components/modals/NewChatModal';
@@ -32,6 +35,10 @@ import { ShareHandleModal } from '../components/modals/ShareHandleModal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { BuzzChatMark } from '../components/ui/BuzzChatLogo';
 import { useWebRTCCall, type CallLogEvent, type CallPeer } from '../hooks/useWebRTCCall';
+import {
+  getAnonymousMemberDisplay,
+  isAnonymousConversation,
+} from '../utils/anonymousHelpers';
 import { encodeCallLogMessage, formatCallLogPreview } from '../utils/callHelpers';
 import { parsePollMessageMarker } from '../utils/pollHelpers';
 import { getConversationDisplay } from '../utils/conversationHelpers';
@@ -39,8 +46,10 @@ import type {
   Attachment,
   BuzzPost,
   ChatList,
+  Community,
   Contact,
   Conversation,
+  GroupKind,
   Message,
   MessageReaction,
   MessageReceipt,
@@ -126,7 +135,13 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   } | null>(null);
 
   const [newChatOpen, setNewChatOpen] = useState(false);
-  const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [newGroupModal, setNewGroupModal] = useState<{
+    open: boolean;
+    kind: GroupKind;
+    community: Community | null;
+  }>({ open: false, kind: 'standard', community: null });
+  const [newCommunityOpen, setNewCommunityOpen] = useState(false);
+  const [communities, setCommunities] = useState<Community[]>([]);
   const [shareHandleOpen, setShareHandleOpen] = useState(false);
   const [conversationToDelete, setConversationToDelete] =
     useState<Conversation | null>(null);
@@ -154,13 +169,36 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const totalUnread = useMemo(
     () =>
       conversations.reduce((acc, c) => {
+        if (c.type !== 'direct') return acc;
         const myMem = c.members.find((m) => m.user_id === currentUserId);
         if (myMem?.is_archived || myMem?.is_locked) return acc;
-        if (c.type === 'direct' && c.request_status === 'pending' && c.requested_by !== currentUserId) {
+        if (c.request_status === 'pending' && c.requested_by !== currentUserId) {
           return acc + 1;
         }
         return acc + c.unread_count;
       }, 0),
+    [conversations, currentUserId]
+  );
+
+  const groupsUnread = useMemo(
+    () =>
+      conversations.reduce((acc, c) => {
+        if (c.type !== 'group') return acc;
+        const myMem = c.members.find((m) => m.user_id === currentUserId);
+        if (myMem?.is_archived || myMem?.is_locked) return acc;
+        return acc + c.unread_count;
+      }, 0),
+    [conversations, currentUserId]
+  );
+
+  const adminGroups = useMemo(
+    () =>
+      conversations.filter(
+        (c) =>
+          c.type === 'group' &&
+          !c.community_id &&
+          c.members.some((m) => m.user_id === currentUserId && m.role === 'admin')
+      ),
     [conversations, currentUserId]
   );
 
@@ -287,6 +325,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     const map = new Map<string, CallPeer>();
     for (const conv of conversations) {
       if (conv.request_status !== 'accepted') continue;
+      if (isAnonymousConversation(conv)) continue;
       for (const m of conv.members) {
         if (m.user_id === currentUserId || !m.profile) continue;
         if (!map.has(m.user_id)) {
@@ -331,14 +370,16 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const loadChatControls = useCallback(async () => {
     if (!currentUserId) return;
     try {
-      const [lists, blocks] = await Promise.all([
+      const [lists, blocks, comms] = await Promise.all([
         chatControlService.listChatLists(currentUserId),
         chatControlService.listBlockedUsers(currentUserId),
+        communityService.listCommunities(),
       ]);
       setChatLists(lists);
       setBlockedUsers(blocks);
+      setCommunities(comms);
     } catch (err) {
-      console.error('Failed to load chat lists/blocks:', err);
+      console.error('Failed to load chat lists/blocks/communities:', err);
     }
   }, [currentUserId]);
 
@@ -1083,6 +1124,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     if (tab === 'chats') {
       setChatViewMode('chats');
       navigate('/app');
+    } else if (tab === 'groups') {
+      navigate('/app/groups');
     } else if (tab === 'buzz') {
       navigate('/app/buzz');
     } else if (tab === 'calls') {
@@ -1154,7 +1197,13 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const handleSelectConversation = (conversationId: string, jumpId?: string) => {
     setInspectedProfile(null);
     if (jumpId) setJumpTargetMessageId(jumpId);
-    navigate(`/app/chat/${conversationId}`);
+    const target = conversationsRef.current.find((c) => c.id === conversationId);
+    if (target?.type === 'group') {
+      setActiveTab('groups');
+      navigate(`/app/groups/${conversationId}`);
+    } else {
+      navigate(`/app/chat/${conversationId}`);
+    }
   };
 
   const handleStartDirectChat = async (targetUserId: string) => {
@@ -1176,19 +1225,65 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     title: string;
     description: string;
     memberIds: string[];
+    groupKind: GroupKind;
+    lockAnonymousAliases?: boolean;
+    communityId?: string | null;
+    creatorAlias?: string | null;
+    creatorAvatar?: string | null;
   }) => {
     try {
       const convId = await conversationService.createGroupConversation(params);
-      await loadConversations();
-      setActiveTab('chats');
-      navigate(`/app/chat/${convId}`);
-      showToast(`Group "${params.title}" created.`, 'success');
+      await Promise.all([loadConversations(), loadChatControls()]);
+      setActiveTab('groups');
+      navigate(`/app/groups/${convId}`);
+      const label =
+        params.groupKind === 'anonymous'
+          ? 'Anonymous group'
+          : params.groupKind === 'channel'
+            ? 'Channel'
+            : 'Group';
+      showToast(`${label} "${params.title}" created.`, 'success');
     } catch (err: unknown) {
       showToast(
-        err instanceof Error ? err.message : 'Unable to create group.',
+        err instanceof Error ? err.message : 'Unable to create space.',
         'error'
       );
+      throw err;
     }
+  };
+
+  const handleCreateCommunity = async (params: {
+    name: string;
+    description: string;
+    memberIds: string[];
+    groupIds: string[];
+  }) => {
+    try {
+      await communityService.createCommunity(params);
+      await Promise.all([loadConversations(), loadChatControls()]);
+      setActiveTab('groups');
+      showToast(`Community "${params.name}" created.`, 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to create community.',
+        'error'
+      );
+      throw err;
+    }
+  };
+
+  const handleUpdateAnonymousIdentity = async (params: {
+    alias: string;
+    avatar: string;
+  }) => {
+    if (!activeConversationId) return;
+    await conversationService.updateMyAnonymousIdentity({
+      conversationId: activeConversationId,
+      alias: params.alias,
+      avatar: params.avatar,
+    });
+    await loadConversations();
+    showToast(`Now chatting anonymously as ${params.alias}.`, 'success');
   };
 
   const handleTyping = useCallback(() => {
@@ -1198,16 +1293,25 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     if (now - lastTypingEmitRef.current < 1500) return;
     lastTypingEmitRef.current = now;
 
+    const currentConv = conversationsRef.current.find(
+      (c) => c.id === activeConversationId
+    );
+    let typingName = profile.full_name;
+    if (currentConv && isAnonymousConversation(currentConv)) {
+      const myMem = currentConv.members.find((m) => m.user_id === currentUserId);
+      typingName = getAnonymousMemberDisplay(myMem).alias;
+    }
+
     void channel.send({
       type: 'broadcast',
       event: 'typing',
       payload: {
         userId: currentUserId,
-        fullName: profile.full_name,
+        fullName: typingName,
         isTyping: true,
       },
     });
-  }, [currentUserId, profile]);
+  }, [currentUserId, profile, activeConversationId]);
 
   const handleSendMessage = async (params: {
     content: string;
@@ -1905,6 +2009,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             activeTab={activeTab}
             onSelectTab={handleSelectTab}
             totalUnread={totalUnread}
+            groupsUnread={groupsUnread}
             profile={profile}
             onSignOutRequest={() => setConfirmSignOut(true)}
           />
@@ -1954,7 +2059,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   setInfoOpen(true);
                 }}
                 onNewChat={() => setNewChatOpen(true)}
-                onNewGroup={() => setNewGroupOpen(true)}
                 onTogglePin={handleTogglePin}
                 onToggleFavorite={handleToggleFavorite}
                 onOpenAddToList={setConversationForList}
@@ -1966,6 +2070,29 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   void handleToggleBlockUser(uid, name, blocked)
                 }
                 onRequestDeleteConversation={setConversationToDelete}
+              />
+            )}
+
+            {activeTab === 'groups' && (
+              <GroupsPane
+                conversations={conversations}
+                communities={communities}
+                loading={loadingConversations}
+                activeConversationId={activeConversationId}
+                contactsMap={contactsMap}
+                currentUserId={currentUserId}
+                onSelectConversation={(convId) => {
+                  setInspectedProfile(null);
+                  navigate(`/app/groups/${convId}`);
+                }}
+                onOpenNewSpace={(kind, community) =>
+                  setNewGroupModal({
+                    open: true,
+                    kind,
+                    community: community ?? null,
+                  })
+                }
+                onOpenNewCommunity={() => setNewCommunityOpen(true)}
               />
             )}
 
@@ -2110,6 +2237,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               activeTab={activeTab}
               onSelectTab={handleSelectTab}
               totalUnread={totalUnread}
+              groupsUnread={groupsUnread}
               profile={profile}
               onSignOutRequest={() => setConfirmSignOut(true)}
             />
@@ -2145,7 +2273,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               infoOpen={infoOpen}
               jumpTargetMessageId={jumpTargetMessageId}
               onClearJumpTarget={() => setJumpTargetMessageId(null)}
-              onBackMobile={() => navigate('/app')}
+              onBackMobile={() =>
+                navigate(activeTab === 'groups' ? '/app/groups' : '/app')
+              }
               onToggleInfo={() => setInfoOpen((prev) => !prev)}
               onToggleMute={() =>
                 void handleToggleMute(
@@ -2160,6 +2290,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               onClosePoll={handleClosePoll}
               onTogglePinMessage={handleTogglePinMessage}
               onRequestForward={setMessageToForward}
+              onUpdateAnonymousIdentity={handleUpdateAnonymousIdentity}
               onEditMessage={handleEditMessage}
               onDeleteMessageForMe={handleDeleteMessageForMe}
               onDeleteMessageForEveryone={handleDeleteMessageForEveryone}
@@ -2167,7 +2298,13 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               onOpenAttachment={(attachment, msg) =>
                 setLightboxState({
                   attachment,
-                  senderName: msg.sender?.full_name,
+                  senderName: activeDisplay?.isAnonymous
+                    ? getAnonymousMemberDisplay(
+                        activeConversation.members.find(
+                          (m) => m.user_id === msg.sender_id
+                        )
+                      ).alias
+                    : msg.sender?.full_name,
                 })
               }
               onAcceptRequest={handleAcceptRequest}
@@ -2333,11 +2470,25 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       />
 
       <NewGroupModal
-        open={newGroupOpen}
+        open={newGroupModal.open}
+        initialKind={newGroupModal.kind}
+        communityId={newGroupModal.community?.id ?? null}
+        communityName={newGroupModal.community?.name ?? null}
         currentUserId={currentUserId}
         contacts={contacts}
-        onClose={() => setNewGroupOpen(false)}
+        onClose={() =>
+          setNewGroupModal((prev) => ({ ...prev, open: false }))
+        }
         onCreateGroup={handleCreateGroup}
+      />
+
+      <CreateCommunityModal
+        open={newCommunityOpen}
+        currentUserId={currentUserId}
+        contacts={contacts}
+        adminGroups={adminGroups}
+        onClose={() => setNewCommunityOpen(false)}
+        onCreateCommunity={handleCreateCommunity}
       />
 
       <ChatListsModal

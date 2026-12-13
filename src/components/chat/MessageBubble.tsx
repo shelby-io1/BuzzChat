@@ -34,7 +34,7 @@ import {
   parseVoiceMessageMarker,
 } from '../../utils/voiceHelpers';
 import { VoiceMessagePlayer } from './VoiceMessagePlayer';
-import { PollCard } from './PollCard';
+import { PollCard, type AnonymousMaskEntry } from './PollCard';
 import { LocationCard } from './LocationCard';
 import { EventCard } from './EventCard';
 import type { Attachment, Message, MessageReaction } from '../../types/chat';
@@ -202,6 +202,7 @@ interface MessageBubbleProps {
   isOwn: boolean;
   isGroup: boolean;
   isPinned?: boolean;
+  anonymousMembersMap?: Map<string, AnonymousMaskEntry>;
   highlighted: boolean;
   currentUserId: string;
   currentUserUsername?: string;
@@ -231,6 +232,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   isOwn,
   isGroup,
   isPinned = false,
+  anonymousMembersMap,
   highlighted,
   currentUserId,
   currentUserUsername,
@@ -489,12 +491,30 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             </div>
           )}
 
-          {/* Group Sender Name */}
-          {!isOwn && isGroup && message.sender && (
-            <p className="mb-1 text-xs font-semibold text-[var(--cf-accent)] dark:text-[#9BB48D]">
-              {message.sender.full_name}
-            </p>
-          )}
+          {/* Group Sender Name (Masked in Anonymous Groups) */}
+          {!isOwn && isGroup && (message.sender || anonymousMembersMap) && (() => {
+            const anon = anonymousMembersMap?.get(message.sender_id);
+            if (anonymousMembersMap) {
+              return (
+                <div className="mb-1 flex items-center gap-1.5">
+                  <span
+                    style={{ backgroundColor: anon?.color ?? '#6366F1' }}
+                    className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full text-[10px] select-none"
+                  >
+                    {anon?.emoji ?? '🎭'}
+                  </span>
+                  <span className="text-xs font-semibold text-[var(--cf-accent)] dark:text-[#9BB48D]">
+                    {anon?.alias || 'Mystery Member'}
+                  </span>
+                </div>
+              );
+            }
+            return message.sender ? (
+              <p className="mb-1 text-xs font-semibold text-[var(--cf-accent)] dark:text-[#9BB48D]">
+                {message.sender.full_name}
+              </p>
+            ) : null;
+          })()}
 
           {/* Quoted Reply Preview */}
           {!isDeleted && message.reply_to && (
@@ -508,7 +528,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               }`}
             >
               <span className="block font-semibold">
-                {message.reply_to.sender?.full_name || 'Original message'}
+                {anonymousMembersMap
+                  ? anonymousMembersMap.get(message.reply_to.sender_id)?.alias ||
+                    'Mystery Member'
+                  : message.reply_to.sender?.full_name || 'Original message'}
               </span>
               <span className="mt-0.5 block truncate opacity-80">
                 {message.reply_to.deleted_at
@@ -723,6 +746,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   poll={message.poll}
                   currentUserId={currentUserId}
                   isOwn={isOwn}
+                  anonymousMembersMap={anonymousMembersMap}
                   canClose={
                     message.poll.created_by === currentUserId ||
                     isCurrentUserGroupAdmin

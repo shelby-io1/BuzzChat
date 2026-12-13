@@ -1,9 +1,18 @@
 import { getSupabaseClient } from '../lib/supabase';
-import type { Conversation, ConversationMember, MemberRole, RequestStatus } from '../types/chat';
+import type {
+  Conversation,
+  ConversationMember,
+  GroupKind,
+  MemberRole,
+  RequestStatus,
+} from '../types/chat';
 
 interface RawConversationRow {
   id: string;
   type: 'direct' | 'group';
+  group_kind?: GroupKind | null;
+  lock_anonymous_aliases?: boolean | null;
+  community_id?: string | null;
   title: string | null;
   description: string;
   avatar_url: string | null;
@@ -78,6 +87,9 @@ export const conversationService = {
         return {
           id: row.id,
           type: row.type,
+          group_kind: row.group_kind ?? 'standard',
+          lock_anonymous_aliases: Boolean(row.lock_anonymous_aliases),
+          community_id: row.community_id ?? null,
           title: row.title,
           description: row.description,
           avatar_url: row.avatar_url,
@@ -110,26 +122,76 @@ export const conversationService = {
     title: string;
     description: string;
     memberIds: string[];
+    groupKind?: GroupKind;
+    lockAnonymousAliases?: boolean;
+    communityId?: string | null;
+    creatorAlias?: string | null;
+    creatorAvatar?: string | null;
   }): Promise<string> {
     const supabase = getSupabaseClient();
-    const { data, error } = await supabase.rpc('create_group_conversation', {
+    const kind = params.groupKind ?? 'standard';
+    const { data, error } = await supabase.rpc('create_space_conversation', {
       p_title: params.title.trim(),
       p_description: params.description.trim(),
       p_member_ids: params.memberIds,
+      p_group_kind: kind,
+      p_lock_anonymous_aliases: Boolean(params.lockAnonymousAliases),
+      p_community_id: params.communityId ?? null,
+      p_creator_alias: params.creatorAlias ?? null,
+      p_creator_avatar: params.creatorAvatar ?? null,
+    });
+
+    if (error) {
+      const code = (error as { code?: string }).code;
+      if (kind === 'standard' && (code === 'PGRST202' || code === '42883')) {
+        const fallback = await supabase.rpc('create_group_conversation', {
+          p_title: params.title.trim(),
+          p_description: params.description.trim(),
+          p_member_ids: params.memberIds,
+        });
+        if (fallback.error) throw fallback.error;
+        return fallback.data as string;
+      }
+      throw error;
+    }
+    return data as string;
+  },
+
+  async updateMyAnonymousIdentity(params: {
+    conversationId: string;
+    alias: string;
+    avatar: string;
+  }): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('update_my_anonymous_identity', {
+      p_conversation_id: params.conversationId,
+      p_alias: params.alias.trim(),
+      p_avatar: params.avatar,
     });
     if (error) throw error;
-    return data as string;
   },
 
   async updateGroupMetadata(
     conversationId: string,
-    updates: { title?: string; description?: string; avatar_url?: string | null }
+    updates: {
+      title?: string;
+      description?: string;
+      avatar_url?: string | null;
+      lock_anonymous_aliases?: boolean;
+      community_id?: string | null;
+    }
   ) {
     const supabase = getSupabaseClient();
     const payload: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (typeof updates.title === 'string') payload.title = updates.title.trim();
     if (typeof updates.description === 'string') payload.description = updates.description.trim();
     if (updates.avatar_url !== undefined) payload.avatar_url = updates.avatar_url;
+    if (typeof updates.lock_anonymous_aliases === 'boolean') {
+      payload.lock_anonymous_aliases = updates.lock_anonymous_aliases;
+    }
+    if (updates.community_id !== undefined) {
+      payload.community_id = updates.community_id;
+    }
 
     const { error } = await supabase
       .from('conversations')

@@ -9,7 +9,9 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  EyeOff,
   Inbox,
+  Megaphone,
   MessageSquare,
   Phone,
   Pin,
@@ -21,11 +23,14 @@ import { Avatar } from '../ui/Avatar';
 import { EmptyState } from '../ui/EmptyState';
 import { MessageBubble } from './MessageBubble';
 import { MessageComposer } from './MessageComposer';
+import { AnonymousAliasModal } from '../modals/AnonymousAliasModal';
 import { useTheme } from '../../contexts/ThemeContext';
 import { formatDateDivider, formatLastSeen, isSameDay, isSafeUrl } from '../../utils/formatters';
 import { formatCallLogPreview } from '../../utils/callHelpers';
+import { getAnonymousMemberDisplay } from '../../utils/anonymousHelpers';
 import { getConversationDisplay } from '../../utils/conversationHelpers';
 import { getWallpaperPatternStyle } from '../../utils/themePresets';
+import type { AnonymousMaskEntry } from './PollCard';
 import type { Attachment, Contact, Conversation, Message, PinnedMessage } from '../../types/chat';
 
 interface ConversationPanelProps {
@@ -70,6 +75,7 @@ interface ConversationPanelProps {
   onClosePoll: (pollId: string) => Promise<void>;
   onTogglePinMessage: (messageId: string, currentlyPinned: boolean) => Promise<void>;
   onRequestForward: (message: Message) => void;
+  onUpdateAnonymousIdentity?: (params: { alias: string; avatar: string }) => Promise<void>;
   onEditMessage: (messageId: string, content: string) => Promise<void>;
   onDeleteMessageForMe: (messageId: string) => Promise<void>;
   onDeleteMessageForEveryone: (messageId: string) => Promise<void>;
@@ -111,6 +117,7 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   onClosePoll,
   onTogglePinMessage,
   onRequestForward,
+  onUpdateAnonymousIdentity,
   onEditMessage,
   onDeleteMessageForMe,
   onDeleteMessageForEveryone,
@@ -138,11 +145,39 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   const [lastSeenTick, setLastSeenTick] = useState(0);
   const [pinnedDrawerOpen, setPinnedDrawerOpen] = useState(false);
   const [activePinnedIndex, setActivePinnedIndex] = useState(0);
+  const [editAliasOpen, setEditAliasOpen] = useState(false);
 
   const pinnedMessageIds = useMemo(
     () => new Set(pinnedMessages.map((p) => p.message_id)),
     [pinnedMessages]
   );
+
+  const anonymousMembersMap = useMemo<Map<string, AnonymousMaskEntry> | undefined>(() => {
+    if (!display.isAnonymous) return undefined;
+    const map = new Map<string, AnonymousMaskEntry>();
+    conversation.members.forEach((m) => {
+      const info = getAnonymousMemberDisplay(m);
+      map.set(m.user_id, {
+        alias: info.alias,
+        emoji: info.emoji,
+        color: info.color,
+      });
+    });
+    return map;
+  }, [display.isAnonymous, conversation.members]);
+
+  const myAnonymousIdentity = useMemo(
+    () =>
+      display.isAnonymous
+        ? getAnonymousMemberDisplay(display.myMembership)
+        : null,
+    [display.isAnonymous, display.myMembership]
+  );
+
+  const needsFirstJoinAlias =
+    display.isAnonymous &&
+    Boolean(display.myMembership) &&
+    !display.myMembership?.anonymous_alias;
 
   useEffect(() => {
     setPinnedDrawerOpen(false);
@@ -411,17 +446,39 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
             title={display.isGroup ? 'Group details' : 'Contact details'}
             className="flex min-w-0 items-center gap-3 text-left rounded-lg px-1.5 py-1 -mx-1.5 hover:bg-[var(--cf-surface)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
           >
-            <Avatar
-              name={display.title}
-              src={display.avatarUrl}
-              size="md"
-              isGroup={display.isGroup}
-              isOnline={!display.isPendingRequest && !isBlockedByMe && isOnline}
-            />
+            {display.isAnonymous && !display.avatarUrl ? (
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#8B5CF6]/18 text-[#8B5CF6]">
+                <EyeOff className="h-4.5 w-4.5" />
+              </div>
+            ) : display.isChannel && !display.avatarUrl ? (
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#F59E0B]/18 text-[#D97706] dark:text-[#FBBF24]">
+                <Megaphone className="h-4.5 w-4.5" />
+              </div>
+            ) : (
+              <Avatar
+                name={display.title}
+                src={display.avatarUrl}
+                size="md"
+                isGroup={display.isGroup}
+                isOnline={!display.isPendingRequest && !isBlockedByMe && isOnline}
+              />
+            )}
             <div className="min-w-0">
-              <h2 className="truncate font-serif-editorial text-base font-semibold text-[var(--cf-ink)]">
-                {display.title}
-              </h2>
+              <div className="flex items-center gap-1.5">
+                <h2 className="truncate font-serif-editorial text-base font-semibold text-[var(--cf-ink)]">
+                  {display.title}
+                </h2>
+                {display.isAnonymous && (
+                  <span className="shrink-0 rounded-full bg-[#8B5CF6]/15 px-1.5 py-[1px] text-[10px] font-semibold text-[#8B5CF6]">
+                    Anonymous
+                  </span>
+                )}
+                {display.isChannel && (
+                  <span className="shrink-0 rounded-full bg-[#F59E0B]/15 px-1.5 py-[1px] text-[10px] font-semibold text-[#D97706] dark:text-[#FBBF24]">
+                    Channel
+                  </span>
+                )}
+              </div>
               <p
                 className={`truncate text-xs ${
                   typingNames.length > 0
@@ -436,8 +493,33 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {display.isAnonymous && myAnonymousIdentity?.hasChosenAlias && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!display.lockAnonymousAliases) setEditAliasOpen(true);
+                else onToggleInfo();
+              }}
+              title={
+                display.lockAnonymousAliases
+                  ? `You are ${myAnonymousIdentity.alias} (locked)`
+                  : `You are ${myAnonymousIdentity.alias} · Click to change`
+              }
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+            >
+              <span
+                style={{ backgroundColor: myAnonymousIdentity.color }}
+                className="flex h-4 w-4 items-center justify-center rounded-full text-[10px]"
+              >
+                {myAnonymousIdentity.emoji}
+              </span>
+              <span className="max-w-28 truncate">{myAnonymousIdentity.alias}</span>
+            </button>
+          )}
           {!display.isPendingRequest &&
             !isBlockedByMe &&
+            !display.isAnonymous &&
+            !display.isChannel &&
             ((display.isGroup &&
               conversation.members.some((m) => m.user_id !== currentUserId)) ||
               (!display.isGroup && Boolean(display.otherProfile))) && (
@@ -559,7 +641,10 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
           formatCallLogPreview(pinMsg?.content) ||
           pinMsg?.content ||
           (pinMsg?.message_type === 'image' ? 'Photo' : 'Attachment');
-        const pinSender = pinMsg?.sender?.full_name || 'Pinned message';
+        const pinSender =
+          anonymousMembersMap && pinMsg
+            ? anonymousMembersMap.get(pinMsg.sender_id)?.alias || 'Mystery Member'
+            : pinMsg?.sender?.full_name || 'Pinned message';
 
         return (
           <div className="relative z-20 border-b border-[var(--cf-border)] bg-[var(--cf-surface)]/95">
@@ -649,7 +734,10 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
                         className="min-w-0 flex-1 text-left"
                       >
                         <p className="text-[11px] font-semibold text-[var(--cf-accent)] truncate">
-                          {pin.message?.sender?.full_name || 'Member'}
+                          {anonymousMembersMap && pin.message
+                            ? anonymousMembersMap.get(pin.message.sender_id)?.alias ||
+                              'Mystery Member'
+                            : pin.message?.sender?.full_name || 'Member'}
                         </p>
                         <p className="truncate text-xs text-[var(--cf-ink)]">{preview}</p>
                       </button>
@@ -760,9 +848,14 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
                   isOwn={msg.sender_id === currentUserId}
                   isGroup={display.isGroup}
                   isPinned={pinnedMessageIds.has(msg.id)}
+                  anonymousMembersMap={anonymousMembersMap}
                   highlighted={highlightedId === msg.id}
                   currentUserId={currentUserId}
-                  currentUserUsername={currentUserUsername}
+                  currentUserUsername={
+                    display.isAnonymous
+                      ? myAnonymousIdentity?.alias.replace(/\s+/g, '_')
+                      : currentUserUsername
+                  }
                   isCurrentUserGroupAdmin={display.isAdmin}
                   otherMemberIds={otherMemberIds}
                   showReadReceipts={showReadReceipts && !display.isPendingRequest}
@@ -878,6 +971,13 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
             </button>
           </div>
         </div>
+      ) : display.isChannel && !display.isAdmin ? (
+        <div className="border-t border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
+          <div className="flex items-center justify-center gap-2 text-xs text-[var(--cf-muted)]">
+            <Megaphone className="h-3.5 w-3.5 text-[var(--cf-accent)]" />
+            <span>Only channel admins can post messages. You can react and vote in polls.</span>
+          </div>
+        </div>
       ) : (
         <>
           {display.isOutgoingRequest && (
@@ -889,19 +989,30 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
           <MessageComposer
             key={conversation.id}
             replyingTo={replyingTo}
+            replySenderLabel={
+              replyingTo && anonymousMembersMap
+                ? anonymousMembersMap.get(replyingTo.sender_id)?.alias ||
+                  'Mystery Member'
+                : undefined
+            }
             onCancelReply={() => setReplyingTo(null)}
             enterToSend={enterToSend}
             sending={sending}
             allowAttachments={!display.isOutgoingRequest}
             isGroup={display.isGroup}
+            isAnonymous={display.isAnonymous}
             groupMembers={display.isGroup ? conversation.members : []}
             currentUserId={currentUserId}
             placeholder={
               display.isOutgoingRequest
                 ? `Send a message request to ${display.title}...`
-                : display.isGroup
-                  ? 'Write a message... (type @ to mention)'
-                  : 'Write a message...'
+                : display.isAnonymous
+                  ? `Message anonymously as ${myAnonymousIdentity?.alias || 'Mystery'}...`
+                  : display.isChannel
+                    ? 'Broadcast an update to subscribers...'
+                    : display.isGroup
+                      ? 'Write a message... (type @ to mention)'
+                      : 'Write a message...'
             }
             submitLabel={display.isOutgoingRequest ? 'Send Request' : 'Send'}
             onTyping={display.isOutgoingRequest ? () => {} : onTyping}
@@ -980,6 +1091,23 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {display.isAnonymous && onUpdateAnonymousIdentity && (
+        <AnonymousAliasModal
+          open={needsFirstJoinAlias || editAliasOpen}
+          groupTitle={display.title}
+          initialAlias={display.myMembership?.anonymous_alias}
+          initialAvatar={display.myMembership?.anonymous_avatar}
+          isFirstJoin={needsFirstJoinAlias}
+          isLockedByAdmin={display.lockAnonymousAliases}
+          onSave={onUpdateAnonymousIdentity}
+          onClose={() => {
+            setEditAliasOpen(false);
+            if (needsFirstJoinAlias) {
+              onBackMobile();
+            }
+          }}
+        />
       )}
     </div>
   );

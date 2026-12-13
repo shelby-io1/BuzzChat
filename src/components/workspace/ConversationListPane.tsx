@@ -22,7 +22,6 @@ import {
   Star,
   Trash2,
   Unlock,
-  Users,
   X,
 } from 'lucide-react';
 import { Avatar } from '../ui/Avatar';
@@ -55,7 +54,6 @@ interface ConversationListPaneProps {
   onSelectConversation: (conversationId: string, jumpToMessageId?: string) => void;
   onOpenInfo: (conversationId: string) => void;
   onNewChat: () => void;
-  onNewGroup: () => void;
   onTogglePin: (conversationId: string, current: boolean) => void;
   onToggleFavorite: (conversationId: string, current: boolean) => void;
   onOpenAddToList: (conversation: Conversation) => void;
@@ -88,7 +86,6 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
   onSelectConversation,
   onOpenInfo,
   onNewChat,
-  onNewGroup,
   onTogglePin,
   onToggleFavorite,
   onOpenAddToList,
@@ -132,9 +129,15 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
     };
   }, [openMenu]);
 
-  const conversationMap = useMemo(
-    () => new Map(conversations.map((c) => [c.id, c])),
+  // Chats tab is strictly for 1-on-1 direct conversations (Groups/Channels/Communities live in Groups tab)
+  const directConversations = useMemo(
+    () => conversations.filter((c) => c.type === 'direct'),
     [conversations]
+  );
+
+  const conversationMap = useMemo(
+    () => new Map(directConversations.map((c) => [c.id, c])),
+    [directConversations]
   );
 
   const activeListConvSet = useMemo(() => {
@@ -146,30 +149,30 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
 
   const hasUnreadChats = useMemo(
     () =>
-      conversations.some((conv) => {
+      directConversations.some((conv) => {
         const display = getConversationDisplay(conv, currentUserId, contactsMap);
         const archived = display.myMembership?.is_archived ?? false;
         const locked = display.myMembership?.is_locked ?? false;
         return !archived && !locked && !display.isIncomingRequest && conv.unread_count > 0;
       }),
-    [conversations, currentUserId, contactsMap]
+    [directConversations, currentUserId, contactsMap]
   );
 
   const incomingRequestCount = useMemo(
     () =>
-      conversations.filter((conv) => {
+      directConversations.filter((conv) => {
         const display = getConversationDisplay(conv, currentUserId, contactsMap);
         const archived = display.myMembership?.is_archived ?? false;
         const locked = display.myMembership?.is_locked ?? false;
         return !archived && !locked && display.isIncomingRequest;
       }).length,
-    [conversations, currentUserId, contactsMap]
+    [directConversations, currentUserId, contactsMap]
   );
 
   const archivedStats = useMemo(() => {
     let count = 0;
     let unread = 0;
-    for (const conv of conversations) {
+    for (const conv of directConversations) {
       const display = getConversationDisplay(conv, currentUserId, contactsMap);
       if (display.myMembership?.is_archived && !display.myMembership?.is_locked) {
         count += 1;
@@ -177,12 +180,12 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
       }
     }
     return { count, unread };
-  }, [conversations, currentUserId, contactsMap]);
+  }, [directConversations, currentUserId, contactsMap]);
 
   const lockedStats = useMemo(() => {
     let count = 0;
     let unread = 0;
-    for (const conv of conversations) {
+    for (const conv of directConversations) {
       const display = getConversationDisplay(conv, currentUserId, contactsMap);
       if (display.myMembership?.is_locked) {
         count += 1;
@@ -190,12 +193,12 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
       }
     }
     return { count, unread };
-  }, [conversations, currentUserId, contactsMap]);
+  }, [directConversations, currentUserId, contactsMap]);
 
   const filteredConversations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
-    return conversations
+    return directConversations
       .filter((conv) => {
         const display = getConversationDisplay(conv, currentUserId, contactsMap);
         const archived = display.myMembership?.is_archived ?? false;
@@ -238,7 +241,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
         );
       });
   }, [
-    conversations,
+    directConversations,
     viewMode,
     currentUserId,
     contactsMap,
@@ -303,15 +306,6 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
               className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
             >
               <MessageSquarePlus className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onNewGroup}
-              title="New group conversation"
-              aria-label="New group conversation"
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
-            >
-              <Users className="h-4 w-4" />
             </button>
           </div>
         )}

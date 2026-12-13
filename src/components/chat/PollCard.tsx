@@ -3,11 +3,18 @@ import { BarChart3, Check, ChevronDown, ChevronUp, Lock } from 'lucide-react';
 import { Avatar } from '../ui/Avatar';
 import type { Poll } from '../../types/chat';
 
+export interface AnonymousMaskEntry {
+  alias: string;
+  emoji: string;
+  color: string;
+}
+
 interface PollCardProps {
   poll: Poll;
   currentUserId: string;
   isOwn: boolean;
   canClose: boolean;
+  anonymousMembersMap?: Map<string, AnonymousMaskEntry>;
   onVote: (params: {
     pollId: string;
     optionId: string;
@@ -22,6 +29,7 @@ export const PollCard: React.FC<PollCardProps> = ({
   currentUserId,
   isOwn,
   canClose,
+  anonymousMembersMap,
   onVote,
   onClosePoll,
 }) => {
@@ -237,19 +245,33 @@ export const PollCard: React.FC<PollCardProps> = ({
                   {opt.label} ({voters.length})
                 </p>
                 <div className="space-y-1">
-                  {voters.map((v) => (
-                    <div key={v.id} className="flex items-center gap-1.5">
-                      <Avatar
-                        name={v.voter?.full_name || 'Member'}
-                        src={v.voter?.avatar_url}
-                        size="xs"
-                      />
-                      <span className="truncate text-[11.5px]">
-                        {v.voter?.full_name || 'Member'}
-                        {v.user_id === currentUserId ? ' (You)' : ''}
-                      </span>
-                    </div>
-                  ))}
+                  {voters.map((v) => {
+                    const anon = anonymousMembersMap?.get(v.user_id);
+                    return (
+                      <div key={v.id} className="flex items-center gap-1.5">
+                        {anonymousMembersMap ? (
+                          <span
+                            style={{ backgroundColor: anon?.color ?? '#6366F1' }}
+                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] select-none"
+                          >
+                            {anon?.emoji ?? '🎭'}
+                          </span>
+                        ) : (
+                          <Avatar
+                            name={v.voter?.full_name || 'Member'}
+                            src={v.voter?.avatar_url}
+                            size="xs"
+                          />
+                        )}
+                        <span className="truncate text-[11.5px]">
+                          {anonymousMembersMap
+                            ? anon?.alias || 'Mystery Member'
+                            : v.voter?.full_name || 'Member'}
+                          {v.user_id === currentUserId ? ' (You)' : ''}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             );

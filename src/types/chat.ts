@@ -1,4 +1,5 @@
 export type ConversationType = 'direct' | 'group';
+export type GroupKind = 'standard' | 'anonymous' | 'channel';
 export type RequestStatus = 'pending' | 'accepted';
 export type MemberRole = 'admin' | 'member';
 export type MessageType = 'text' | 'image' | 'document';
@@ -72,6 +73,8 @@ export interface ConversationMember {
   is_locked?: boolean;
   cleared_at?: string | null;
   deleted_at?: string | null;
+  anonymous_alias?: string | null;
+  anonymous_avatar?: string | null;
   joined_at: string;
   last_read_at: string;
   profile?: Profile;
@@ -167,6 +170,9 @@ export interface Message {
 export interface Conversation {
   id: string;
   type: ConversationType;
+  group_kind?: GroupKind;
+  lock_anonymous_aliases?: boolean;
+  community_id?: string | null;
   title: string | null;
   description: string;
   avatar_url: string | null;
@@ -179,6 +185,25 @@ export interface Conversation {
   updated_at: string;
   members: ConversationMember[];
   unread_count: number;
+}
+
+export interface CommunityMember {
+  community_id: string;
+  user_id: string;
+  role: MemberRole;
+  joined_at: string;
+  profile?: Profile;
+}
+
+export interface Community {
+  id: string;
+  name: string;
+  description: string;
+  avatar_url: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  members: CommunityMember[];
 }
 
 export interface StatusView {
@@ -242,4 +267,4 @@ export interface UserBlock {
   blocked_profile?: Profile;
 }
 
-export type RailTab = 'chats' | 'buzz' | 'calls' | 'search' | 'profile';
+export type RailTab = 'chats' | 'groups' | 'buzz' | 'calls' | 'search' | 'profile';

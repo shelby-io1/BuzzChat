@@ -3,9 +3,11 @@ import {
   Camera,
   Check,
   Download,
+  EyeOff,
   FileText,
   Lock,
   LogOut,
+  Megaphone,
   MessageSquare,
   Pencil,
   Send,
@@ -21,7 +23,9 @@ import { conversationService } from '../../services/conversationService';
 import { storageService } from '../../services/storageService';
 import { Avatar } from '../ui/Avatar';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { AnonymousAliasModal } from '../modals/AnonymousAliasModal';
 import { formatConversationDate, formatFileSize, formatLastSeen, isSafeUrl } from '../../utils/formatters';
+import { getAnonymousMemberDisplay } from '../../utils/anonymousHelpers';
 import { getConversationDisplay } from '../../utils/conversationHelpers';
 import { isAudioAttachment } from '../../utils/voiceHelpers';
 import { useToast } from '../../contexts/ToastContext';
@@ -73,6 +77,7 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
   const [memberToRemove, setMemberToRemove] = useState<ConversationMember | null>(null);
   const [confirmLeaveGroup, setConfirmLeaveGroup] = useState(false);
   const [confirmDeleteGroup, setConfirmDeleteGroup] = useState(false);
+  const [aliasModalOpen, setAliasModalOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -398,7 +403,13 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
     >
       <div className="flex items-center justify-between border-b border-[var(--cf-border)] px-4 py-3.5">
         <h2 className="font-serif-editorial text-base font-semibold text-[var(--cf-ink)]">
-          {display.isGroup ? 'Group Details' : 'Contact Info'}
+          {display.isAnonymous
+            ? 'Anonymous Group'
+            : display.isChannel
+              ? 'Channel Details'
+              : display.isGroup
+                ? 'Group Details'
+                : 'Contact Info'}
         </h2>
         <button
           type="button"
@@ -650,11 +661,185 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
               </div>
             )}
 
+        {/* Anonymous Identity Card (Anonymous Groups only) */}
+        {display.isAnonymous && (() => {
+          const myAnon = getAnonymousMemberDisplay(display.myMembership);
+          return (
+            <div className="space-y-3 pb-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                  <EyeOff className="h-3.5 w-3.5 text-[#8B5CF6]" />
+                  <span>My Anonymous Identity</span>
+                </h4>
+                {display.lockAnonymousAliases ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--cf-canvas)] border border-[var(--cf-border)] px-2 py-0.5 text-[10px] font-semibold text-[var(--cf-muted)]">
+                    <Lock className="h-2.5 w-2.5" />
+                    <span>Locked</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setAliasModalOpen(true)}
+                    className="text-xs font-semibold text-[var(--cf-accent)] hover:underline"
+                  >
+                    Edit alias
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-3">
+                <span
+                  style={{ backgroundColor: myAnon.color }}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-lg select-none"
+                >
+                  {myAnon.emoji}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-[var(--cf-ink)]">
+                    {myAnon.alias}
+                  </p>
+                  <p className="text-[11px] text-[var(--cf-muted)]">
+                    Visible only inside this group
+                  </p>
+                </div>
+              </div>
+
+              {display.isAdmin && (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2.5">
+                  <div>
+                    <p className="text-xs font-medium text-[var(--cf-ink)]">
+                      Lock anonymous aliases
+                    </p>
+                    <p className="text-[10.5px] text-[var(--cf-muted)]">
+                      Prevent members from changing their alias
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    disabled={busy}
+                    aria-checked={display.lockAnonymousAliases}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await conversationService.updateGroupMetadata(conversation.id, {
+                          lock_anonymous_aliases: !display.lockAnonymousAliases,
+                        });
+                        await onRefreshConversations();
+                        showToast(
+                          !display.lockAnonymousAliases
+                            ? 'Anonymous aliases locked.'
+                            : 'Members can now edit their anonymous aliases.',
+                          'success'
+                        );
+                      } catch (err: unknown) {
+                        showToast(
+                          err instanceof Error ? err.message : 'Unable to update setting.',
+                          'error'
+                        );
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                      display.lockAnonymousAliases
+                        ? 'bg-[var(--cf-accent)]'
+                        : 'bg-[var(--cf-border)]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                        display.lockAnonymousAliases ? 'translate-x-4.5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {display.isChannel && (
+          <div className="pb-1">
+            <div className="flex items-center gap-2 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs text-[var(--cf-muted)]">
+              <Megaphone className="h-3.5 w-3.5 shrink-0 text-[#D97706] dark:text-[#FBBF24]" />
+              <span>Channel · Only admins can publish posts</span>
+            </div>
+          </div>
+        )}
+
             <div className="space-y-1.5">
               {conversation.members.map((member) => {
+                const isSelf = member.user_id === currentUserId;
+
+                // Full anonymity: even admins only see masked aliases & badges
+                if (display.isAnonymous) {
+                  const anon = getAnonymousMemberDisplay(member);
+                  return (
+                    <div
+                      key={member.user_id}
+                      className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-[var(--cf-canvas)]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          style={{ backgroundColor: anon.color }}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm select-none"
+                        >
+                          {anon.emoji}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-medium text-[var(--cf-ink)]">
+                            {anon.alias} {isSelf ? '(You)' : ''}
+                          </p>
+                          <p className="truncate text-[11px] text-[var(--cf-muted)]">
+                            {anon.hasChosenAlias ? 'Anonymous member' : 'Choosing alias...'}
+                            {member.role === 'admin' ? ' · Admin' : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      {display.isAdmin && !isSelf && (
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleToggleRole(member)}
+                            title={
+                              member.role === 'admin'
+                                ? 'Remove admin role'
+                                : 'Make group admin'
+                            }
+                            aria-label={
+                              member.role === 'admin'
+                                ? `Demote ${anon.alias}`
+                                : `Promote ${anon.alias}`
+                            }
+                            className="rounded p-1 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+                          >
+                            {member.role === 'admin' ? (
+                              <ShieldOff className="h-3.5 w-3.5" />
+                            ) : (
+                              <Shield className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setMemberToRemove(member)}
+                            title="Remove from group"
+                            aria-label={`Remove ${anon.alias}`}
+                            className="rounded p-1 text-[var(--cf-muted)] hover:bg-[var(--cf-danger-bg)] hover:text-[var(--cf-danger)]"
+                          >
+                            <UserMinus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
                 const p = member.profile;
                 if (!p) return null;
-                const isSelf = member.user_id === currentUserId;
                 return (
                   <div
                     key={member.user_id}
@@ -747,13 +932,38 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
       <ConfirmDialog
         open={Boolean(memberToRemove)}
         title="Remove participant"
-        description={`Remove ${memberToRemove?.profile?.full_name || 'this member'} from ${display.title}?`}
+        description={`Remove ${
+          display.isAnonymous
+            ? getAnonymousMemberDisplay(memberToRemove).alias
+            : memberToRemove?.profile?.full_name || 'this member'
+        } from ${display.title}?`}
         confirmLabel="Remove"
         destructive
         loading={busy}
         onConfirm={handleConfirmRemoveMember}
         onCancel={() => setMemberToRemove(null)}
       />
+
+      {display.isAnonymous && (
+        <AnonymousAliasModal
+          open={aliasModalOpen}
+          groupTitle={display.title}
+          initialAlias={display.myMembership?.anonymous_alias}
+          initialAvatar={display.myMembership?.anonymous_avatar}
+          isFirstJoin={false}
+          isLockedByAdmin={display.lockAnonymousAliases}
+          onClose={() => setAliasModalOpen(false)}
+          onSave={async ({ alias, avatar }) => {
+            await conversationService.updateMyAnonymousIdentity({
+              conversationId: conversation.id,
+              alias,
+              avatar,
+            });
+            await onRefreshConversations();
+            showToast(`Anonymous identity updated to ${alias}.`, 'success');
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={confirmLeaveGroup}

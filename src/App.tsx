@@ -41,6 +41,22 @@ export default function App() {
                     }
                   />
                   <Route
+                    path="/app/groups"
+                    element={
+                      <ProtectedRoute>
+                        <WorkspacePage initialTab="groups" />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/app/groups/:conversationId"
+                    element={
+                      <ProtectedRoute>
+                        <WorkspacePage initialTab="groups" />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
                     path="/app/calls"
                     element={
                       <ProtectedRoute>

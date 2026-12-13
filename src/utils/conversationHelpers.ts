@@ -1,4 +1,10 @@
-import type { Contact, Conversation, ConversationMember, Profile } from '../types/chat';
+import type {
+  Contact,
+  Conversation,
+  ConversationMember,
+  GroupKind,
+  Profile,
+} from '../types/chat';
 
 export interface ConversationDisplayInfo {
   title: string;
@@ -8,6 +14,11 @@ export interface ConversationDisplayInfo {
   otherProfile: Profile | null;
   myMembership: ConversationMember | null;
   isGroup: boolean;
+  groupKind: GroupKind;
+  isAnonymous: boolean;
+  isChannel: boolean;
+  lockAnonymousAliases: boolean;
+  communityId: string | null;
   isAdmin: boolean;
   isPendingRequest: boolean;
   isIncomingRequest: boolean;
@@ -23,16 +34,29 @@ export function getConversationDisplay(
     conversation.members.find((m) => m.user_id === currentUserId) ?? null;
 
   if (conversation.type === 'group') {
+    const groupKind: GroupKind = conversation.group_kind ?? 'standard';
+    const isAnonymous = groupKind === 'anonymous';
+    const isChannel = groupKind === 'channel';
+    const count = conversation.members.length;
+    const subtitle = isChannel
+      ? `Channel · ${count} ${count === 1 ? 'subscriber' : 'subscribers'}`
+      : isAnonymous
+        ? `Anonymous · ${count} ${count === 1 ? 'member' : 'members'}`
+        : `${count} ${count === 1 ? 'member' : 'members'}`;
+
     return {
-      title: conversation.title?.trim() || 'Untitled Group',
-      subtitle: `${conversation.members.length} ${
-        conversation.members.length === 1 ? 'member' : 'members'
-      }`,
+      title: conversation.title?.trim() || (isChannel ? 'Untitled Channel' : 'Untitled Group'),
+      subtitle,
       avatarUrl: conversation.avatar_url,
       otherMember: null,
       otherProfile: null,
       myMembership,
       isGroup: true,
+      groupKind,
+      isAnonymous,
+      isChannel,
+      lockAnonymousAliases: Boolean(conversation.lock_anonymous_aliases),
+      communityId: conversation.community_id ?? null,
       isAdmin: myMembership?.role === 'admin',
       isPendingRequest: false,
       isIncomingRequest: false,
@@ -65,6 +89,11 @@ export function getConversationDisplay(
     otherProfile,
     myMembership,
     isGroup: false,
+    groupKind: 'standard',
+    isAnonymous: false,
+    isChannel: false,
+    lockAnonymousAliases: false,
+    communityId: null,
     isAdmin: false,
     isPendingRequest,
     isIncomingRequest,

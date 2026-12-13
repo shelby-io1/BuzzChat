@@ -23,6 +23,7 @@ import {
   encodeEventMessage,
   encodeLocationMessage,
 } from '../../utils/richMessageHelpers';
+import { getAnonymousMemberDisplay } from '../../utils/anonymousHelpers';
 import {
   encodeVoiceMessageMarker,
   formatVoiceDuration,
@@ -36,11 +37,12 @@ import type { ConversationMember, Message } from '../../types/chat';
 
 interface MentionCandidate {
   id: string;
-  handle: string; // e.g. 'everyone', 'admins', or username
+  handle: string; // e.g. 'everyone', 'admins', username, or anonymous alias
   label: string;
   subtitle: string;
   kind: 'everyone' | 'admins' | 'member';
   avatarUrl?: string | null;
+  anonMask?: { emoji: string; color: string };
   isAdmin?: boolean;
 }
 
@@ -54,11 +56,13 @@ const COMPOSER_EMOJIS = [
 
 interface MessageComposerProps {
   replyingTo: Message | null;
+  replySenderLabel?: string;
   onCancelReply: () => void;
   enterToSend: boolean;
   sending: boolean;
   allowAttachments?: boolean;
   isGroup?: boolean;
+  isAnonymous?: boolean;
   groupMembers?: ConversationMember[];
   currentUserId?: string;
   placeholder?: string;
@@ -74,11 +78,13 @@ interface MessageComposerProps {
 
 export const MessageComposer: React.FC<MessageComposerProps> = ({
   replyingTo,
+  replySenderLabel,
   onCancelReply,
   enterToSend,
   sending,
   allowAttachments = true,
   isGroup = false,
+  isAnonymous = false,
   groupMembers = [],
   currentUserId,
   placeholder = 'Write a message...',
@@ -479,6 +485,28 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
 
     const memberItems: MentionCandidate[] = [];
     for (const member of groupMembers) {
+      if (isAnonymous) {
+        const anon = getAnonymousMemberDisplay(member);
+        if (!anon.hasChosenAlias) continue;
+        const handle = anon.alias.replace(/\s+/g, '_');
+        if (
+          !q ||
+          anon.alias.toLowerCase().includes(q) ||
+          handle.toLowerCase().includes(q)
+        ) {
+          memberItems.push({
+            id: member.user_id,
+            handle,
+            label: anon.alias + (member.user_id === currentUserId ? ' (You)' : ''),
+            subtitle: `@${handle}`,
+            kind: 'member',
+            anonMask: { emoji: anon.emoji, color: anon.color },
+            isAdmin: member.role === 'admin',
+          });
+        }
+        continue;
+      }
+
       const p = member.profile;
       if (!p || !p.username) continue;
       if (
@@ -500,7 +528,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
 
     memberItems.sort((a, b) => a.handle.localeCompare(b.handle));
     return [...list, ...memberItems];
-  }, [isGroup, mentionTrigger, groupMembers, currentUserId]);
+  }, [isGroup, isAnonymous, mentionTrigger, groupMembers, currentUserId]);
 
   useEffect(() => {
     if (mentionActiveIdx >= mentionCandidates.length) {
@@ -606,7 +634,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
         <div className="mb-2.5 flex items-center justify-between gap-3 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs">
           <div className="min-w-0">
             <p className="font-semibold text-[var(--cf-accent)]">
-              Replying to {replyingTo.sender?.full_name || 'message'}
+              Replying to {replySenderLabel || replyingTo.sender?.full_name || 'message'}
             </p>
             <p className="mt-0.5 truncate text-[var(--cf-muted)]">
               {replyingTo.deleted_at
@@ -917,6 +945,13 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
                     ) : item.kind === 'admins' ? (
                       <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#F59E0B]/18 text-[#D97706] dark:text-[#FBBF24]">
                         <Shield className="h-3.5 w-3.5" />
+                      </div>
+                    ) : item.anonMask ? (
+                      <div
+                        style={{ backgroundColor: item.anonMask.color }}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm select-none"
+                      >
+                        {item.anonMask.emoji}
                       </div>
                     ) : (
                       <Avatar

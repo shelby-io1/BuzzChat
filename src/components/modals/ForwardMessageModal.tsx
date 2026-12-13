@@ -55,6 +55,9 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
         }
         const myMem = conv.members.find((m) => m.user_id === currentUserId);
         if (myMem?.deleted_at) return false;
+        if (conv.type === 'group' && conv.group_kind === 'channel' && myMem?.role !== 'admin') {
+          return false;
+        }
 
         if (conv.type === 'direct') {
           const other = conv.members.find((m) => m.user_id !== currentUserId);

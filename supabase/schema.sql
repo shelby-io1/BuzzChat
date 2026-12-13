@@ -96,6 +96,16 @@ alter table public.conversations
   add column if not exists request_status text not null default 'accepted';
 alter table public.conversations
   add column if not exists requested_by uuid references public.profiles(id) on delete set null;
+alter table public.conversations
+  add column if not exists group_kind text not null default 'standard';
+alter table public.conversations
+  add column if not exists lock_anonymous_aliases boolean not null default false;
+alter table public.conversations
+  add column if not exists community_id uuid;
+alter table public.conversations
+  drop constraint if exists conversations_group_kind_check;
+alter table public.conversations
+  add constraint conversations_group_kind_check check (group_kind in ('standard', 'anonymous', 'channel'));
 
 create index if not exists idx_conversations_last_msg on public.conversations (last_message_at desc);
 
@@ -124,6 +134,14 @@ alter table public.conversation_members
   add column if not exists cleared_at timestamptz;
 alter table public.conversation_members
   add column if not exists deleted_at timestamptz;
+alter table public.conversation_members
+  add column if not exists anonymous_alias text;
+alter table public.conversation_members
+  add column if not exists anonymous_avatar text;
+
+create unique index if not exists idx_conv_members_unique_anon_alias
+  on public.conversation_members (conversation_id, lower(anonymous_alias))
+  where anonymous_alias is not null;
 
 create index if not exists idx_conv_members_user on public.conversation_members (user_id);
 
@@ -527,6 +545,7 @@ as $$
 declare
   v_status text;
   v_type text;
+  v_group_kind text;
   v_requested_by uuid;
   v_other_user_id uuid;
   v_existing_count integer;
@@ -535,10 +554,15 @@ begin
     return false;
   end if;
 
-  select c.request_status, c.requested_by, c.type
-  into v_status, v_requested_by, v_type
+  select c.request_status, c.requested_by, c.type, coalesce(c.group_kind, 'standard')
+  into v_status, v_requested_by, v_type, v_group_kind
   from public.conversations c
   where c.id = p_conversation_id;
+
+  -- Channel enforcement: only admins can broadcast messages in channels
+  if v_type = 'group' and v_group_kind = 'channel' then
+    return public.is_conversation_admin(p_conversation_id, p_user_id);
+  end if;
 
   -- Block enforcement for direct conversations
   if v_type = 'direct' then
@@ -1861,11 +1885,333 @@ begin
 end;
 $$;
 
+-- COMMUNITIES, CHANNELS & ANONYMOUS GROUPS
+create table if not exists public.communities (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(trim(name)) >= 1 and char_length(name) <= 100),
+  description text not null default '',
+  avatar_url text,
+  created_by uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.community_members (
+  community_id uuid not null references public.communities(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  role text not null default 'member' check (role in ('admin', 'member')),
+  joined_at timestamptz not null default now(),
+  primary key (community_id, user_id)
+);
+
+create index if not exists idx_community_members_user on public.community_members (user_id);
+create index if not exists idx_conversations_community on public.conversations (community_id);
+
+do $$
+begin
+  alter table public.conversations
+    add constraint conversations_community_id_fkey
+    foreign key (community_id) references public.communities(id) on delete set null;
+exception when duplicate_object then null;
+end $$;
+
+create or replace function public.is_community_member(p_community_id uuid, p_user_id uuid)
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.community_members
+    where community_id = p_community_id and user_id = p_user_id
+  );
+$$;
+
+create or replace function public.is_community_admin(p_community_id uuid, p_user_id uuid)
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.community_members
+    where community_id = p_community_id and user_id = p_user_id and role = 'admin'
+  );
+$$;
+
+alter table public.communities enable row level security;
+alter table public.community_members enable row level security;
+
+drop policy if exists "communities_select_member" on public.communities;
+create policy "communities_select_member"
+  on public.communities for select to authenticated
+  using (public.is_community_member(id, auth.uid()));
+
+drop policy if exists "communities_insert_authenticated" on public.communities;
+create policy "communities_insert_authenticated"
+  on public.communities for insert to authenticated
+  with check (created_by = auth.uid());
+
+drop policy if exists "communities_update_admin" on public.communities;
+create policy "communities_update_admin"
+  on public.communities for update to authenticated
+  using (public.is_community_admin(id, auth.uid()))
+  with check (public.is_community_admin(id, auth.uid()));
+
+drop policy if exists "communities_delete_admin" on public.communities;
+create policy "communities_delete_admin"
+  on public.communities for delete to authenticated
+  using (public.is_community_admin(id, auth.uid()));
+
+drop policy if exists "community_members_select_member" on public.community_members;
+create policy "community_members_select_member"
+  on public.community_members for select to authenticated
+  using (public.is_community_member(community_id, auth.uid()));
+
+drop policy if exists "community_members_insert_admin" on public.community_members;
+create policy "community_members_insert_admin"
+  on public.community_members for insert to authenticated
+  with check (public.is_community_admin(community_id, auth.uid()));
+
+drop policy if exists "community_members_delete_self_or_admin" on public.community_members;
+create policy "community_members_delete_self_or_admin"
+  on public.community_members for delete to authenticated
+  using (user_id = auth.uid() or public.is_community_admin(community_id, auth.uid()));
+
+create or replace function public.create_space_conversation(
+  p_title text,
+  p_description text default '',
+  p_member_ids uuid[] default '{}',
+  p_group_kind text default 'standard',
+  p_lock_anonymous_aliases boolean default false,
+  p_community_id uuid default null,
+  p_creator_alias text default null,
+  p_creator_avatar text default null
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_caller uuid := auth.uid();
+  v_conv_id uuid;
+  v_uid uuid;
+  v_kind text := coalesce(nullif(trim(p_group_kind), ''), 'standard');
+  v_alias text := nullif(trim(coalesce(p_creator_alias, '')), '');
+  v_avatar text := nullif(trim(coalesce(p_creator_avatar, '')), '');
+begin
+  if v_caller is null then
+    raise exception 'Authentication required';
+  end if;
+  if p_title is null or char_length(trim(p_title)) < 1 then
+    raise exception 'Title is required';
+  end if;
+  if v_kind not in ('standard', 'anonymous', 'channel') then
+    raise exception 'Invalid group kind';
+  end if;
+  if p_community_id is not null and not public.is_community_admin(p_community_id, v_caller) then
+    raise exception 'Only community admins can add spaces to this community';
+  end if;
+
+  insert into public.conversations (
+    type, title, description, created_by, group_kind, lock_anonymous_aliases, community_id
+  )
+  values (
+    'group',
+    trim(p_title),
+    coalesce(trim(p_description), ''),
+    v_caller,
+    v_kind,
+    coalesce(p_lock_anonymous_aliases, false),
+    p_community_id
+  )
+  returning id into v_conv_id;
+
+  insert into public.conversation_members (
+    conversation_id, user_id, role, anonymous_alias, anonymous_avatar
+  )
+  values (
+    v_conv_id,
+    v_caller,
+    'admin',
+    case when v_kind = 'anonymous' then v_alias else null end,
+    case when v_kind = 'anonymous' then v_avatar else null end
+  );
+
+  foreach v_uid in array coalesce(p_member_ids, '{}')
+  loop
+    if v_uid is not null and v_uid <> v_caller then
+      insert into public.conversation_members (conversation_id, user_id, role)
+      values (v_conv_id, v_uid, 'member')
+      on conflict (conversation_id, user_id) do nothing;
+    end if;
+  end loop;
+
+  return v_conv_id;
+end;
+$$;
+
+create or replace function public.update_my_anonymous_identity(
+  p_conversation_id uuid,
+  p_alias text,
+  p_avatar text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_caller uuid := auth.uid();
+  v_clean_alias text := trim(coalesce(p_alias, ''));
+  v_clean_avatar text := nullif(trim(coalesce(p_avatar, '')), '');
+  v_conv record;
+  v_existing_alias text;
+begin
+  if v_caller is null then
+    raise exception 'Authentication required';
+  end if;
+  if char_length(v_clean_alias) < 2 or char_length(v_clean_alias) > 28 then
+    raise exception 'Anonymous name must be between 2 and 28 characters';
+  end if;
+
+  select id, group_kind, lock_anonymous_aliases
+  into v_conv
+  from public.conversations
+  where id = p_conversation_id;
+
+  if v_conv.id is null or not public.is_conversation_member(p_conversation_id, v_caller) then
+    raise exception 'Conversation not found';
+  end if;
+  if v_conv.group_kind <> 'anonymous' then
+    raise exception 'Anonymous aliases are only for anonymous groups';
+  end if;
+
+  select anonymous_alias
+  into v_existing_alias
+  from public.conversation_members
+  where conversation_id = p_conversation_id
+    and user_id = v_caller;
+
+  if v_conv.lock_anonymous_aliases and v_existing_alias is not null then
+    raise exception 'Anonymous names are locked in this group';
+  end if;
+
+  if exists (
+    select 1 from public.conversation_members
+    where conversation_id = p_conversation_id
+      and user_id <> v_caller
+      and lower(anonymous_alias) = lower(v_clean_alias)
+  ) then
+    raise exception 'That anonymous name is already taken in this group';
+  end if;
+
+  update public.conversation_members
+  set anonymous_alias = v_clean_alias,
+      anonymous_avatar = coalesce(v_clean_avatar, anonymous_avatar)
+  where conversation_id = p_conversation_id
+    and user_id = v_caller;
+end;
+$$;
+
+create or replace function public.create_community(
+  p_name text,
+  p_description text default '',
+  p_member_ids uuid[] default '{}',
+  p_group_ids uuid[] default '{}'
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_caller uuid := auth.uid();
+  v_comm_id uuid;
+  v_uid uuid;
+  v_gid uuid;
+  v_announce_id uuid;
+begin
+  if v_caller is null then
+    raise exception 'Authentication required';
+  end if;
+  if p_name is null or char_length(trim(p_name)) < 1 then
+    raise exception 'Community name is required';
+  end if;
+
+  insert into public.communities (name, description, created_by)
+  values (trim(p_name), coalesce(trim(p_description), ''), v_caller)
+  returning id into v_comm_id;
+
+  insert into public.community_members (community_id, user_id, role)
+  values (v_comm_id, v_caller, 'admin');
+
+  foreach v_uid in array coalesce(p_member_ids, '{}')
+  loop
+    if v_uid is not null and v_uid <> v_caller then
+      insert into public.community_members (community_id, user_id, role)
+      values (v_comm_id, v_uid, 'member')
+      on conflict (community_id, user_id) do nothing;
+    end if;
+  end loop;
+
+  -- Create a built-in Announcements channel for the community
+  insert into public.conversations (
+    type, title, description, created_by, group_kind, community_id
+  )
+  values (
+    'group',
+    trim(p_name) || ' · Announcements',
+    'Official announcements for ' || trim(p_name),
+    v_caller,
+    'channel',
+    v_comm_id
+  )
+  returning id into v_announce_id;
+
+  insert into public.conversation_members (conversation_id, user_id, role)
+  values (v_announce_id, v_caller, 'admin');
+
+  foreach v_uid in array coalesce(p_member_ids, '{}')
+  loop
+    if v_uid is not null and v_uid <> v_caller then
+      insert into public.conversation_members (conversation_id, user_id, role)
+      values (v_announce_id, v_uid, 'member')
+      on conflict (conversation_id, user_id) do nothing;
+    end if;
+  end loop;
+
+  -- Link any selected existing groups/channels where caller is an admin
+  foreach v_gid in array coalesce(p_group_ids, '{}')
+  loop
+    if v_gid is not null and public.is_conversation_admin(v_gid, v_caller) then
+      update public.conversations
+      set community_id = v_comm_id, updated_at = now()
+      where id = v_gid and type = 'group';
+    end if;
+  end loop;
+
+  return v_comm_id;
+end;
+$$;
+
+do $$ begin alter publication supabase_realtime add table public.communities; exception when duplicate_object then null; end $$;
+do $$ begin alter publication supabase_realtime add table public.community_members; exception when duplicate_object then null; end $$;
+
 -- TABLE, SCHEMA, SEQUENCE & FUNCTION GRANTS (RLS enforces row-level access)
 grant usage on schema public to anon, authenticated, service_role;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 grant all on all tables in schema public to service_role;
 grant usage, select on all sequences in schema public to authenticated, service_role;
+
+grant execute on function public.is_community_member(uuid, uuid) to authenticated;
+grant execute on function public.is_community_admin(uuid, uuid) to authenticated;
+grant execute on function public.create_space_conversation(text, text, uuid[], text, boolean, uuid, text, text) to authenticated;
+grant execute on function public.update_my_anonymous_identity(uuid, text, text) to authenticated;
+grant execute on function public.create_community(text, text, uuid[], uuid[]) to authenticated;
 
 grant execute on function public.is_conversation_member(uuid, uuid) to authenticated;
 grant execute on function public.is_conversation_admin(uuid, uuid) to authenticated;

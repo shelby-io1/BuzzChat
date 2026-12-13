@@ -208,6 +208,9 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
       .filter((c) => {
         if (c.request_status === 'pending') return false;
         if (c.type === 'group') {
+          if (c.group_kind === 'anonymous' || c.group_kind === 'channel') {
+            return false;
+          }
           return c.members.some((m) => m.user_id !== currentUserId);
         }
         return true;
