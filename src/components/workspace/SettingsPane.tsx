@@ -373,20 +373,49 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
     const nextPrivate = privacyDraft.is_private_account;
     const nextAvatar = encodeAnonymousAvatar(secretEmoji, secretColor);
 
+    // Send only fields that actually changed so un-migrated unrelated columns never block saving
+    const patch: Partial<Omit<NonNullable<typeof settings>, 'user_id' | 'updated_at'>> = {};
+    if (nextPrivate !== wasPrivate) patch.is_private_account = nextPrivate;
+    if (privacyDraft.show_online_status !== (settings?.show_online_status ?? true)) {
+      patch.show_online_status = privacyDraft.show_online_status;
+    }
+    if (privacyDraft.show_read_receipts !== (settings?.show_read_receipts ?? true)) {
+      patch.show_read_receipts = privacyDraft.show_read_receipts;
+    }
+    if (
+      privacyDraft.allow_anonymous_status_views !==
+      (settings?.allow_anonymous_status_views ?? true)
+    ) {
+      patch.allow_anonymous_status_views = privacyDraft.allow_anonymous_status_views;
+    }
+    if (
+      privacyDraft.anonymous_status_viewing !==
+      (settings?.anonymous_status_viewing ?? false)
+    ) {
+      patch.anonymous_status_viewing = privacyDraft.anonymous_status_viewing;
+    }
+    if (cleanSecretName !== (settings?.anonymous_status_name?.trim() || 'Silent Fox')) {
+      patch.anonymous_status_name = cleanSecretName;
+    }
+    if (nextAvatar !== savedDefaultAvatar) {
+      patch.anonymous_status_avatar = nextAvatar;
+      patch.anonymous_status_name = cleanSecretName;
+    }
+    if (privacyDraft.allow_search_by_name !== (settings?.allow_search_by_name ?? false)) {
+      patch.allow_search_by_name = privacyDraft.allow_search_by_name;
+    }
+    if (privacyDraft.show_deleted_notice !== (settings?.show_deleted_notice ?? true)) {
+      patch.show_deleted_notice = privacyDraft.show_deleted_notice;
+    }
+    if (privacyDraft.show_forwarded_label !== (settings?.show_forwarded_label ?? true)) {
+      patch.show_forwarded_label = privacyDraft.show_forwarded_label;
+    }
+
+    if (Object.keys(patch).length === 0) return;
+
     setSavingPrivacy(true);
     try {
-      await updateUserSettings({
-        is_private_account: nextPrivate,
-        show_online_status: privacyDraft.show_online_status,
-        show_read_receipts: privacyDraft.show_read_receipts,
-        allow_anonymous_status_views: privacyDraft.allow_anonymous_status_views,
-        anonymous_status_viewing: privacyDraft.anonymous_status_viewing,
-        anonymous_status_name: cleanSecretName,
-        anonymous_status_avatar: nextAvatar,
-        allow_search_by_name: privacyDraft.allow_search_by_name,
-        show_deleted_notice: privacyDraft.show_deleted_notice,
-        show_forwarded_label: privacyDraft.show_forwarded_label,
-      });
+      await updateUserSettings(patch);
 
       if (!nextPrivate && wasPrivate) {
         await onRefreshConversations?.();
@@ -401,10 +430,16 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
 
       showToast('Privacy settings saved and updated.', 'success');
     } catch (err: unknown) {
-      showToast(
-        err instanceof Error ? err.message : 'Failed to save privacy settings.',
-        'error'
-      );
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' &&
+              err !== null &&
+              'message' in err &&
+              typeof (err as { message?: unknown }).message === 'string'
+            ? (err as { message: string }).message
+            : 'Failed to save privacy settings.';
+      showToast(msg, 'error');
     } finally {
       setSavingPrivacy(false);
     }

@@ -41,7 +41,17 @@ export const settingsService = {
       .select('*')
       .single();
 
-    if (error) throw error;
+    if (error) {
+      const missingColMatch =
+        error.message?.match(/Could not find the '([^']+)' column/i) ||
+        error.message?.match(/column "([^"]+)" of relation/i);
+      if (missingColMatch?.[1]) {
+        throw new Error(
+          `Database column "${missingColMatch[1]}" is missing in user_settings. Please run the latest SQL migration in Supabase SQL Editor.`
+        );
+      }
+      throw new Error(error.message || 'Failed to update settings.');
+    }
     return data as UserSettings;
   },
 };
