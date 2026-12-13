@@ -175,7 +175,32 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [updatingPassword, setUpdatingPassword] = useState(false);
   const [copiedAccountHandle, setCopiedAccountHandle] = useState(false);
-  const [updatingPrivacyMode, setUpdatingPrivacyMode] = useState(false);
+
+  // Privacy section unified draft state (applied when Save Privacy Settings is pressed)
+  const [privacyDraft, setPrivacyDraft] = useState(() => ({
+    is_private_account: settings?.is_private_account ?? false,
+    show_online_status: settings?.show_online_status ?? true,
+    show_read_receipts: settings?.show_read_receipts ?? true,
+    allow_anonymous_status_views: settings?.allow_anonymous_status_views ?? true,
+    anonymous_status_viewing: settings?.anonymous_status_viewing ?? false,
+    allow_search_by_name: settings?.allow_search_by_name ?? false,
+    show_deleted_notice: settings?.show_deleted_notice ?? true,
+    show_forwarded_label: settings?.show_forwarded_label ?? true,
+  }));
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const [savedPrivacySnapshot, setSavedPrivacySnapshot] = useState<{
+    is_private_account: boolean;
+    show_online_status: boolean;
+    show_read_receipts: boolean;
+    allow_anonymous_status_views: boolean;
+    anonymous_status_viewing: boolean;
+    allow_search_by_name: boolean;
+    show_deleted_notice: boolean;
+    show_forwarded_label: boolean;
+    secretName: string;
+    secretEmoji: string;
+    secretColor: string;
+  } | null>(null);
 
   // Chats state
   const [chatFontSize, setChatFontSize] = useState<ChatFontSize>(readSavedFontSize);
@@ -215,20 +240,70 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
         settings?.anonymous_status_name || user?.id || 'Silent Fox'
       ).color
   );
-  const [savingSecretIdentity, setSavingSecretIdentity] = useState(false);
+
+  const syncPrivacyDraftFromSettings = () => {
+    setPrivacyDraft({
+      is_private_account: settings?.is_private_account ?? false,
+      show_online_status: settings?.show_online_status ?? true,
+      show_read_receipts: settings?.show_read_receipts ?? true,
+      allow_anonymous_status_views: settings?.allow_anonymous_status_views ?? true,
+      anonymous_status_viewing: settings?.anonymous_status_viewing ?? false,
+      allow_search_by_name: settings?.allow_search_by_name ?? false,
+      show_deleted_notice: settings?.show_deleted_notice ?? true,
+      show_forwarded_label: settings?.show_forwarded_label ?? true,
+    });
+    const savedName = settings?.anonymous_status_name?.trim() || 'Silent Fox';
+    setSecretName(savedName);
+    const parsed = parseAnonymousAvatar(
+      settings?.anonymous_status_avatar,
+      savedName || user?.id || 'Silent Fox'
+    );
+    setSecretEmoji(parsed.emoji);
+    setSecretColor(parsed.color);
+  };
 
   useEffect(() => {
-    const savedName = settings?.anonymous_status_name?.trim();
-    if (savedName) setSecretName(savedName);
-    if (settings?.anonymous_status_avatar) {
-      const parsed = parseAnonymousAvatar(
-        settings.anonymous_status_avatar,
-        savedName || 'Silent Fox'
-      );
-      setSecretEmoji(parsed.emoji);
-      setSecretColor(parsed.color);
-    }
-  }, [settings?.anonymous_status_name, settings?.anonymous_status_avatar]);
+    syncPrivacyDraftFromSettings();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    settings?.is_private_account,
+    settings?.show_online_status,
+    settings?.show_read_receipts,
+    settings?.allow_anonymous_status_views,
+    settings?.anonymous_status_viewing,
+    settings?.allow_search_by_name,
+    settings?.show_deleted_notice,
+    settings?.show_forwarded_label,
+    settings?.anonymous_status_name,
+    settings?.anonymous_status_avatar,
+  ]);
+
+  const savedDefaultAvatar = useMemo(() => {
+    const savedName = settings?.anonymous_status_name?.trim() || 'Silent Fox';
+    const parsed = parseAnonymousAvatar(
+      settings?.anonymous_status_avatar,
+      savedName || user?.id || 'Silent Fox'
+    );
+    return encodeAnonymousAvatar(parsed.emoji, parsed.color);
+  }, [settings?.anonymous_status_avatar, settings?.anonymous_status_name, user?.id]);
+
+  const hasPrivacyChanges = useMemo(() => {
+    const currentAvatar = encodeAnonymousAvatar(secretEmoji, secretColor);
+    return (
+      privacyDraft.is_private_account !== (settings?.is_private_account ?? false) ||
+      privacyDraft.show_online_status !== (settings?.show_online_status ?? true) ||
+      privacyDraft.show_read_receipts !== (settings?.show_read_receipts ?? true) ||
+      privacyDraft.allow_anonymous_status_views !==
+        (settings?.allow_anonymous_status_views ?? true) ||
+      privacyDraft.anonymous_status_viewing !==
+        (settings?.anonymous_status_viewing ?? false) ||
+      privacyDraft.allow_search_by_name !== (settings?.allow_search_by_name ?? false) ||
+      privacyDraft.show_deleted_notice !== (settings?.show_deleted_notice ?? true) ||
+      privacyDraft.show_forwarded_label !== (settings?.show_forwarded_label ?? true) ||
+      secretName.trim() !== (settings?.anonymous_status_name?.trim() || 'Silent Fox') ||
+      currentAvatar !== savedDefaultAvatar
+    );
+  }, [privacyDraft, settings, secretName, secretEmoji, secretColor, savedDefaultAvatar]);
 
   // Invite a friend state
   const [copiedInvite, setCopiedInvite] = useState<'link' | 'handle' | null>(null);
@@ -279,48 +354,64 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
     });
   };
 
-  const handleAccountPrivacyChange = async (nextPrivate: boolean) => {
-    const currentlyPrivate = settings?.is_private_account ?? false;
-    if (nextPrivate === currentlyPrivate || updatingPrivacyMode) return;
-    setUpdatingPrivacyMode(true);
+  const updatePrivacyField = <K extends keyof typeof privacyDraft>(
+    key: K,
+    value: (typeof privacyDraft)[K]
+  ) => {
+    setSavedPrivacySnapshot(null);
+    setPrivacyDraft((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const handleSavePrivacySettings = async () => {
+    const cleanSecretName = secretName.trim();
+    if (cleanSecretName.length < 2 || cleanSecretName.length > 28) {
+      showToast('Secret name must be between 2 and 28 characters.', 'error');
+      return;
+    }
+
+    const wasPrivate = settings?.is_private_account ?? false;
+    const nextPrivate = privacyDraft.is_private_account;
+    const nextAvatar = encodeAnonymousAvatar(secretEmoji, secretColor);
+
+    setSavingPrivacy(true);
     try {
-      await updateUserSettings({ is_private_account: nextPrivate });
-      if (!nextPrivate && currentlyPrivate) {
+      await updateUserSettings({
+        is_private_account: nextPrivate,
+        show_online_status: privacyDraft.show_online_status,
+        show_read_receipts: privacyDraft.show_read_receipts,
+        allow_anonymous_status_views: privacyDraft.allow_anonymous_status_views,
+        anonymous_status_viewing: privacyDraft.anonymous_status_viewing,
+        anonymous_status_name: cleanSecretName,
+        anonymous_status_avatar: nextAvatar,
+        allow_search_by_name: privacyDraft.allow_search_by_name,
+        show_deleted_notice: privacyDraft.show_deleted_notice,
+        show_forwarded_label: privacyDraft.show_forwarded_label,
+      });
+
+      if (!nextPrivate && wasPrivate) {
         await onRefreshConversations?.();
-        showToast(
-          'Account is now Public. Pending incoming requests were automatically accepted.',
-          'success'
-        );
-      } else {
-        showToast(
-          'Account is now Private. New chats will require your approval.',
-          'success'
-        );
       }
+
+      setSavedPrivacySnapshot({
+        ...privacyDraft,
+        secretName: cleanSecretName,
+        secretEmoji,
+        secretColor,
+      });
+
+      showToast('Privacy settings saved and updated.', 'success');
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : 'Failed to update account privacy.';
       showToast(
-        `${msg} Make sure the latest Account Privacy SQL migration has been run in Supabase.`,
+        err instanceof Error ? err.message : 'Failed to save privacy settings.',
         'error'
       );
     } finally {
-      setUpdatingPrivacyMode(false);
+      setSavingPrivacy(false);
     }
   };
 
   const handleToggle = async (
-    key:
-      | 'desktop_notifications'
-      | 'sound_enabled'
-      | 'show_online_status'
-      | 'show_read_receipts'
-      | 'allow_search_by_name'
-      | 'show_deleted_notice'
-      | 'show_forwarded_label'
-      | 'anonymous_status_viewing'
-      | 'allow_anonymous_status_views'
-      | 'enter_to_send',
+    key: 'desktop_notifications' | 'sound_enabled' | 'enter_to_send',
     value: boolean
   ) => {
     if (key === 'desktop_notifications' && value && 'Notification' in window) {
@@ -340,33 +431,6 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
         err instanceof Error ? err.message : 'Failed to save preference.',
         'error'
       );
-    }
-  };
-
-  const handleSaveSecretIdentity = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = secretName.trim();
-    if (clean.length < 2 || clean.length > 28) {
-      showToast('Secret name must be between 2 and 28 characters.', 'error');
-      return;
-    }
-    setSavingSecretIdentity(true);
-    try {
-      await updateUserSettings({
-        anonymous_status_name: clean,
-        anonymous_status_avatar: encodeAnonymousAvatar(secretEmoji, secretColor),
-      });
-      showToast(
-        `Secret identity saved as "${clean}" for future status views.`,
-        'success'
-      );
-    } catch (err: unknown) {
-      showToast(
-        err instanceof Error ? err.message : 'Failed to save secret identity.',
-        'error'
-      );
-    } finally {
-      setSavingSecretIdentity(false);
     }
   };
 
@@ -837,13 +901,15 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                   ).map((opt) => {
                     const Icon = opt.icon;
                     const isSelected =
-                      (settings?.is_private_account ?? false) === opt.isPrivate;
+                      privacyDraft.is_private_account === opt.isPrivate;
                     return (
                       <button
                         key={opt.title}
                         type="button"
-                        disabled={updatingPrivacyMode}
-                        onClick={() => void handleAccountPrivacyChange(opt.isPrivate)}
+                        disabled={savingPrivacy}
+                        onClick={() =>
+                          updatePrivacyField('is_private_account', opt.isPrivate)
+                        }
                         className={`flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition-colors disabled:opacity-60 ${
                           isSelected
                             ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
@@ -870,7 +936,7 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                 </div>
 
                 <p className="text-[11px] leading-relaxed text-[var(--cf-muted)]">
-                  {settings?.is_private_account
+                  {privacyDraft.is_private_account
                     ? 'Private mode: New people can only send 1 intro message until you accept. Your bio, online status, and 24h statuses stay hidden from non-connections. Switching to Public automatically accepts pending incoming requests.'
                     : 'Public mode: Anyone can view your full profile, see your 24h statuses, and start messaging you right away without a request.'}
                 </p>
@@ -883,14 +949,14 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                 <ToggleRow
                   label="Share online status"
                   description="Let contacts see when you are active in BuzzChat"
-                  checked={settings?.show_online_status ?? true}
-                  onChange={(v) => handleToggle('show_online_status', v)}
+                  checked={privacyDraft.show_online_status}
+                  onChange={(v) => updatePrivacyField('show_online_status', v)}
                 />
                 <ToggleRow
                   label="Send read receipts"
                   description="Show double blue ticks when you read incoming messages"
-                  checked={settings?.show_read_receipts ?? true}
-                  onChange={(v) => handleToggle('show_read_receipts', v)}
+                  checked={privacyDraft.show_read_receipts}
+                  onChange={(v) => updatePrivacyField('show_read_receipts', v)}
                 />
               </section>
 
@@ -903,22 +969,23 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                 <ToggleRow
                   label="Allow anonymous viewers"
                   description="Allow others to view your statuses anonymously. Turn off to hide your statuses from viewers using Anonymous View."
-                  checked={settings?.allow_anonymous_status_views ?? true}
-                  onChange={(v) => handleToggle('allow_anonymous_status_views', v)}
+                  checked={privacyDraft.allow_anonymous_status_views}
+                  onChange={(v) =>
+                    updatePrivacyField('allow_anonymous_status_views', v)
+                  }
                 />
 
                 <ToggleRow
                   label="View statuses anonymously"
                   description="View other users' statuses using your secret identity instead of your real profile."
-                  checked={settings?.anonymous_status_viewing ?? false}
-                  onChange={(v) => handleToggle('anonymous_status_viewing', v)}
+                  checked={privacyDraft.anonymous_status_viewing}
+                  onChange={(v) =>
+                    updatePrivacyField('anonymous_status_viewing', v)
+                  }
                 />
 
                 {/* Custom Secret Identity Card */}
-                <form
-                  onSubmit={handleSaveSecretIdentity}
-                  className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-3.5 space-y-3"
-                >
+                <div className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-3.5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-[var(--cf-ink)]">
                       Custom Secret Identity
@@ -926,6 +993,7 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        setSavedPrivacySnapshot(null);
                         setSecretName(generateSecretStatusName());
                         setSecretEmoji(
                           ANONYMOUS_EMOJIS[
@@ -975,7 +1043,10 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                       type="text"
                       maxLength={28}
                       value={secretName}
-                      onChange={(e) => setSecretName(e.target.value)}
+                      onChange={(e) => {
+                        setSavedPrivacySnapshot(null);
+                        setSecretName(e.target.value);
+                      }}
                       placeholder="Silent Fox, Midnight Wolf..."
                       className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-2 text-xs text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none"
                     />
@@ -990,7 +1061,10 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                         <button
                           key={item}
                           type="button"
-                          onClick={() => setSecretEmoji(item)}
+                          onClick={() => {
+                            setSavedPrivacySnapshot(null);
+                            setSecretEmoji(item);
+                          }}
                           className={`flex h-8 items-center justify-center rounded-lg border text-base transition-all ${
                             secretEmoji === item
                               ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)]/15 scale-105'
@@ -1009,7 +1083,10 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                         key={swatch}
                         type="button"
                         aria-label={`Avatar color ${swatch}`}
-                        onClick={() => setSecretColor(swatch)}
+                        onClick={() => {
+                          setSavedPrivacySnapshot(null);
+                          setSecretColor(swatch);
+                        }}
                         style={{ backgroundColor: swatch }}
                         className={`h-6 w-6 rounded-full transition-transform ${
                           secretColor === swatch
@@ -1020,18 +1097,10 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                     ))}
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={savingSecretIdentity || secretName.trim().length < 2}
-                    className="w-full rounded-lg bg-[var(--cf-accent)] px-3 py-2 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] transition-colors disabled:opacity-50"
-                  >
-                    {savingSecretIdentity ? 'Saving...' : 'Save Secret Identity'}
-                  </button>
-
                   <p className="text-[10.5px] leading-relaxed text-[var(--cf-muted)]">
                     Changes apply to future status views only. Previous status views preserve the secret identity used when they were viewed.
                   </p>
-                </form>
+                </div>
               </section>
 
               <section className="p-4 space-y-3">
@@ -1041,20 +1110,20 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                 <ToggleRow
                   label="Allow search by name"
                   description="Let others find you by your display name; otherwise your full @username is required"
-                  checked={settings?.allow_search_by_name ?? false}
-                  onChange={(v) => handleToggle('allow_search_by_name', v)}
+                  checked={privacyDraft.allow_search_by_name}
+                  onChange={(v) => updatePrivacyField('allow_search_by_name', v)}
                 />
                 <ToggleRow
                   label="Show deleted message notice"
                   description='Show "This message was deleted" when you delete for everyone. Turn off to remove silently.'
-                  checked={settings?.show_deleted_notice ?? true}
-                  onChange={(v) => handleToggle('show_deleted_notice', v)}
+                  checked={privacyDraft.show_deleted_notice}
+                  onChange={(v) => updatePrivacyField('show_deleted_notice', v)}
                 />
                 <ToggleRow
                   label="Show forwarded label"
                   description='Show a "Forwarded" tag on messages you forward. Turn off to forward cleanly without the tag.'
-                  checked={settings?.show_forwarded_label ?? true}
-                  onChange={(v) => handleToggle('show_forwarded_label', v)}
+                  checked={privacyDraft.show_forwarded_label}
+                  onChange={(v) => updatePrivacyField('show_forwarded_label', v)}
                 />
               </section>
 
@@ -1145,16 +1214,119 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                 </div>
               </section>
 
-              <section className="p-4">
-                <div className="flex items-start gap-2.5 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-3 text-xs text-[var(--cf-muted)]">
-                  <Shield className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cf-accent)]" />
-                  <p className="leading-relaxed">
-                    Switching from{' '}
-                    <span className="font-medium text-[var(--cf-ink)]">
-                      Public to Private
-                    </span>{' '}
-                    keeps your existing chats active—only new people will need to send a request. All conversations are protected by Row Level Security.
-                  </p>
+              {/* Updated Privacy Settings Summary + Sticky Save Bar */}
+              <section className="sticky bottom-0 z-10 border-t border-[var(--cf-border)] bg-[var(--cf-surface)]/95 p-4 backdrop-blur-xs space-y-3">
+                {savedPrivacySnapshot && !hasPrivacyChanges && (
+                  <div className="rounded-xl border border-[var(--cf-accent)]/40 bg-[var(--cf-accent)]/10 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--cf-accent)]">
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>Updated Privacy Settings</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSavedPrivacySnapshot(null)}
+                        className="text-[11px] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[var(--cf-muted)]">Account</span>
+                        <span className="font-semibold text-[var(--cf-ink)]">
+                          {savedPrivacySnapshot.is_private_account ? 'Private' : 'Public'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[var(--cf-muted)]">Online status</span>
+                        <span className="font-semibold text-[var(--cf-ink)]">
+                          {savedPrivacySnapshot.show_online_status ? 'On' : 'Off'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[var(--cf-muted)]">Read receipts</span>
+                        <span className="font-semibold text-[var(--cf-ink)]">
+                          {savedPrivacySnapshot.show_read_receipts ? 'On' : 'Off'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[var(--cf-muted)]">Anon viewers</span>
+                        <span className="font-semibold text-[var(--cf-ink)]">
+                          {savedPrivacySnapshot.allow_anonymous_status_views
+                            ? 'Allowed'
+                            : 'Hidden'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[var(--cf-muted)]">Anon view</span>
+                        <span className="font-semibold text-[var(--cf-ink)]">
+                          {savedPrivacySnapshot.anonymous_status_viewing ? 'On' : 'Off'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[var(--cf-muted)]">Search by name</span>
+                        <span className="font-semibold text-[var(--cf-ink)]">
+                          {savedPrivacySnapshot.allow_search_by_name ? 'On' : 'Off'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[var(--cf-muted)]">Deleted notice</span>
+                        <span className="font-semibold text-[var(--cf-ink)]">
+                          {savedPrivacySnapshot.show_deleted_notice ? 'On' : 'Off'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[var(--cf-muted)]">Forwarded tag</span>
+                        <span className="font-semibold text-[var(--cf-ink)]">
+                          {savedPrivacySnapshot.show_forwarded_label ? 'On' : 'Off'}
+                        </span>
+                      </div>
+                      <div className="col-span-2 flex items-center justify-between gap-2 pt-1 border-t border-[var(--cf-border)]/60">
+                        <span className="text-[var(--cf-muted)]">Secret identity</span>
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--cf-ink)]">
+                          <span
+                            style={{ backgroundColor: savedPrivacySnapshot.secretColor }}
+                            className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px]"
+                          >
+                            {savedPrivacySnapshot.secretEmoji}
+                          </span>
+                          <span>{savedPrivacySnapshot.secretName}</span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  {hasPrivacyChanges && (
+                    <button
+                      type="button"
+                      disabled={savingPrivacy}
+                      onClick={() => {
+                        syncPrivacyDraftFromSettings();
+                        setSavedPrivacySnapshot(null);
+                      }}
+                      className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] disabled:opacity-50"
+                    >
+                      Reset
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={savingPrivacy || !hasPrivacyChanges || secretName.trim().length < 2}
+                    onClick={() => void handleSavePrivacySettings()}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[var(--cf-accent)] px-4 py-2 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] transition-colors disabled:opacity-50"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>
+                      {savingPrivacy
+                        ? 'Saving...'
+                        : hasPrivacyChanges
+                          ? 'Save Privacy Settings'
+                          : 'Saved'}
+                    </span>
+                  </button>
                 </div>
               </section>
             </>
