@@ -104,6 +104,7 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   const [matchIndex, setMatchIndex] = useState(0);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [lastSeenTick, setLastSeenTick] = useState(0);
 
   const feedRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -152,7 +153,17 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
     }
   };
 
+  // Refresh relative "Last seen Xm ago" text every 30s while peer is offline
+  useEffect(() => {
+    if (display.isGroup || isOnline) return;
+    const id = window.setInterval(() => {
+      setLastSeenTick((t) => t + 1);
+    }, 30000);
+    return () => window.clearInterval(id);
+  }, [display.isGroup, isOnline]);
+
   const statusText = useMemo(() => {
+    void lastSeenTick;
     if (display.isIncomingRequest) {
       return 'Message request';
     }
@@ -172,7 +183,7 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
       return formatLastSeen(display.otherProfile.last_seen_at);
     }
     return display.subtitle;
-  }, [typingNames, display, isOnline]);
+  }, [typingNames, display, isOnline, lastSeenTick]);
 
   // Reset per-thread UI state when conversation changes
   useEffect(() => {

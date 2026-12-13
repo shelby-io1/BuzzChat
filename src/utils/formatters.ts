@@ -77,11 +77,27 @@ export function getInitials(name: string): string {
 export function formatLastSeen(isoDate: string): string {
   const date = new Date(isoDate);
   if (Number.isNaN(date.getTime())) return 'Offline';
-  const diffMs = Date.now() - date.getTime();
+  const diffMs = Math.max(0, Date.now() - date.getTime());
   const diffMin = Math.floor(diffMs / 60000);
   if (diffMin < 1) return 'Last seen just now';
   if (diffMin < 60) return `Last seen ${diffMin}m ago`;
-  return `Last seen ${formatConversationDate(isoDate)}`;
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const diffDays = Math.round(
+    (startOfToday.getTime() - startOfTarget.getTime()) / (1000 * 60 * 60 * 24)
+  );
+  const timeStr = formatMessageTime(isoDate);
+
+  if (diffDays === 0) return `Last seen today at ${timeStr}`;
+  if (diffDays === 1) return `Last seen yesterday at ${timeStr}`;
+  if (diffDays < 7) {
+    const weekday = date.toLocaleDateString([], { weekday: 'short' });
+    return `Last seen ${weekday} at ${timeStr}`;
+  }
+  const dateStr = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return `Last seen ${dateStr}`;
 }
 
 export function isSafeUrl(url: string | null | undefined): boolean {

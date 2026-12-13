@@ -5,6 +5,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { authService } from '../services/authService';
 import { contactService } from '../services/contactService';
 import { conversationService } from '../services/conversationService';
 import { messageService } from '../services/messageService';
@@ -308,7 +309,44 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     };
   }, []);
 
-  // Global Presence Channel (deduplicated)
+  // Keep current user's last_seen_at accurate in Supabase (mount, heartbeat, tab hide/close)
+  const touchLastSeen = useCallback(() => {
+    if (!currentUserId || !navigator.onLine) return;
+    void authService
+      .updateProfile(currentUserId, { last_seen_at: new Date().toISOString() })
+      .catch(() => undefined);
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    touchLastSeen();
+
+    const intervalId = window.setInterval(() => {
+      if (!document.hidden && navigator.onLine) {
+        touchLastSeen();
+      }
+    }, 45000);
+
+    const handleVisibility = () => {
+      touchLastSeen();
+    };
+    const handlePageHide = () => {
+      touchLastSeen();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+    };
+  }, [currentUserId, touchLastSeen]);
+
+  // Global Presence Channel (deduplicated + instant last_seen_at sync on leave & tab hide)
   useEffect(() => {
     const client = supabase;
     if (!client || !currentUserId) return;
@@ -322,20 +360,68 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       setOnlineUserIds(new Set(Object.keys(state)));
     };
 
+    const handlePresenceLeave = ({ key }: { key?: string }) => {
+      syncOnlineUsers();
+      if (!key || key === currentUserId) return;
+      const nowIso = new Date().toISOString();
+      setConversations((prev) =>
+        prev.map((conv) => {
+          if (!conv.members.some((m) => m.user_id === key)) return conv;
+          return {
+            ...conv,
+            members: conv.members.map((m) =>
+              m.user_id === key && m.profile
+                ? { ...m, profile: { ...m.profile, last_seen_at: nowIso } }
+                : m
+            ),
+          };
+        })
+      );
+      setContacts((prev) =>
+        prev.map((c) =>
+          c.contact_user_id === key && c.profile
+            ? { ...c, profile: { ...c.profile, last_seen_at: nowIso } }
+            : c
+        )
+      );
+      setInspectedProfile((prev) =>
+        prev && prev.id === key ? { ...prev, last_seen_at: nowIso } : prev
+      );
+    };
+
+    const showOnline = settings?.show_online_status ?? true;
+    let isSubscribed = false;
+
+    const updatePresenceTrack = async () => {
+      if (!isSubscribed) return;
+      if (showOnline && !document.hidden) {
+        await channel.track({
+          user_id: currentUserId,
+          online_at: new Date().toISOString(),
+        });
+      } else {
+        await channel.untrack().catch(() => undefined);
+      }
+    };
+
     channel
       .on('presence', { event: 'sync' }, syncOnlineUsers)
       .on('presence', { event: 'join' }, syncOnlineUsers)
-      .on('presence', { event: 'leave' }, syncOnlineUsers)
+      .on('presence', { event: 'leave' }, handlePresenceLeave)
       .subscribe(async (status) => {
-        if (status === 'SUBSCRIBED' && (settings?.show_online_status ?? true)) {
-          await channel.track({
-            user_id: currentUserId,
-            online_at: new Date().toISOString(),
-          });
+        if (status === 'SUBSCRIBED') {
+          isSubscribed = true;
+          await updatePresenceTrack();
         }
       });
 
+    const handleVisibilityChange = () => {
+      void updatePresenceTrack();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       void client.removeChannel(channel);
     };
   }, [currentUserId, settings?.show_online_status]);
