@@ -775,11 +775,44 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
   const ringProgress = Math.min(1, draft.length / MAX_BUZZ_LENGTH);
   const ringCircumference = 2 * Math.PI * 9;
 
+  const myBuzzStats = useMemo(() => {
+    const seen = new Set<string>();
+    let count = 0;
+    let likes = 0;
+    for (const item of posts) {
+      const target = item.repost_of ?? item;
+      if (target.author_id !== currentUserId || seen.has(target.id)) continue;
+      seen.add(target.id);
+      count += 1;
+      likes += target.likes?.length ?? 0;
+    }
+    return { count, likes };
+  }, [posts, currentUserId]);
+
+  const trendingHashtags = useMemo(() => {
+    const counts = new Map<string, number>();
+    const seenPostIds = new Set<string>();
+    for (const item of posts) {
+      const target = item.repost_of ?? item;
+      if (seenPostIds.has(target.id)) continue;
+      seenPostIds.add(target.id);
+      const matches = target.content.match(/#[a-zA-Z0-9_]{2,32}/g);
+      if (!matches) continue;
+      const uniqueInPost = new Set(matches.map((m) => m.slice(1).toLowerCase()));
+      uniqueInPost.forEach((tag) => {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      });
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 8);
+  }, [posts]);
+
   return (
-    <div className="flex h-full w-full flex-col bg-[var(--cf-canvas)]">
-      <div className="mx-auto flex h-full w-full max-w-2xl flex-col bg-[var(--cf-surface)] md:border-x md:border-[var(--cf-border)]">
+    <div className="flex h-full w-full flex-col bg-[var(--cf-surface)]">
+      <div className="flex h-full w-full flex-col bg-[var(--cf-surface)]">
         {/* Sticky Top Header */}
-        <header className="flex min-h-[65px] shrink-0 items-center justify-between border-b border-[var(--cf-border)] px-4 py-3">
+        <header className="flex min-h-[65px] shrink-0 items-center justify-between border-b border-[var(--cf-border)] px-4 lg:px-6 py-3">
           <div className="flex items-center gap-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]">
               <Zap className="h-4 w-4" />
@@ -820,15 +853,22 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
           </div>
         </header>
 
-        {/* Scrollable Body (Status Strip + Composer + Filter Tabs + X Timeline) */}
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {/* 1. Horizontal 24h Status Strip (Instagram/WhatsApp style) */}
+        {/* Body: Mobile stacked vertical scroll | Laptop full-width Status top + Left Add Post + Right Feed */}
+        <div className="min-h-0 flex-1 flex flex-col overflow-y-auto lg:overflow-hidden">
+          {/* 1. Full-Width Horizontal 24h Status Strip */}
           {!statusMissingTable && (
             <section
               aria-label="24-hour status updates"
-              className="border-b border-[var(--cf-border)] px-3 py-2"
+              className="shrink-0 border-b border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 lg:px-6 py-2"
             >
-              <div className="flex items-start gap-3.5 overflow-x-auto px-1 py-1.5">
+              <div
+                onWheel={(e) => {
+                  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                    e.currentTarget.scrollLeft += e.deltaY;
+                  }
+                }}
+                className="no-scrollbar flex items-start gap-3.5 overflow-x-auto px-1 py-1.5"
+              >
                 {/* My Status Circle + Sliding Camera & Write Actions */}
                 <div
                   className="flex shrink-0 items-start"
@@ -959,21 +999,36 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
             </section>
           )}
 
-          {/* 2. X-Style Text-Only Buzz Composer */}
-          <form
-            onSubmit={handleCreateBuzz}
-            className="border-b border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 py-3.5"
-          >
-            <div className="flex items-start gap-3">
-              <Avatar
-                name={currentProfile?.full_name || 'Me'}
-                src={currentProfile?.avatar_url}
-                size="md"
-              />
-              <div className="min-w-0 flex-1 space-y-2.5">
-                <textarea
-                  rows={2}
-                  maxLength={MAX_BUZZ_LENGTH}
+          {/* Split Workspace on Laptop: Left = Add Post + Stats + Trending | Right = Feed */}
+          <div className="flex flex-col lg:min-h-0 lg:flex-1 lg:flex-row">
+            {/* Left Column: Add Post Composer + Desktop Stats & Trending #hashtags */}
+            <aside
+              aria-label="Create Buzz and trends"
+              className="lg:w-[360px] xl:w-[390px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-[var(--cf-border)] lg:bg-[var(--cf-canvas)]/45 lg:p-5 lg:space-y-4"
+            >
+              {/* 2. X-Style Text-Only Buzz Composer */}
+              <form
+                onSubmit={handleCreateBuzz}
+                className="border-b border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 py-3.5 lg:rounded-2xl lg:border lg:p-4 lg:shadow-xs"
+              >
+                <div className="hidden lg:flex items-center justify-between mb-3">
+                  <h2 className="font-serif-editorial text-sm font-semibold text-[var(--cf-ink)]">
+                    Add Post
+                  </h2>
+                  <span className="text-[11px] text-[var(--cf-muted)] tabular-nums">
+                    {draft.length}/{MAX_BUZZ_LENGTH}
+                  </span>
+                </div>
+                <div className="flex items-start gap-3">
+                  <Avatar
+                    name={currentProfile?.full_name || 'Me'}
+                    src={currentProfile?.avatar_url}
+                    size="md"
+                  />
+                  <div className="min-w-0 flex-1 space-y-2.5">
+                    <textarea
+                      rows={3}
+                      maxLength={MAX_BUZZ_LENGTH}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
@@ -1195,8 +1250,105 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
             </div>
           </form>
 
-          {/* 3. Feed Filter Tabs */}
-          <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-[var(--cf-border)] bg-[var(--cf-surface)]/95 px-4 py-2 backdrop-blur-xs">
+              {/* Desktop-only: Your Buzz Stats */}
+              <div className="hidden lg:block rounded-2xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                    Your Activity
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setFeedFilter('mine')}
+                    className="text-[11px] font-semibold text-[var(--cf-accent)] hover:underline"
+                  >
+                    View mine
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setFeedFilter('mine')}
+                    className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2 py-2.5 hover:bg-[var(--cf-surface-hover)] transition-colors"
+                  >
+                    <p className="text-base font-bold text-[var(--cf-ink)] tabular-nums">
+                      {myBuzzStats.count}
+                    </p>
+                    <p className="text-[10.5px] text-[var(--cf-muted)]">Buzzes</p>
+                  </button>
+                  <div className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2 py-2.5">
+                    <p className="text-base font-bold text-[var(--cf-ink)] tabular-nums">
+                      {myBuzzStats.likes}
+                    </p>
+                    <p className="text-[10.5px] text-[var(--cf-muted)]">Likes</p>
+                  </div>
+                  <div className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2 py-2.5">
+                    <p className="text-base font-bold text-[var(--cf-ink)] tabular-nums">
+                      {myStatuses.length}
+                    </p>
+                    <p className="text-[10.5px] text-[var(--cf-muted)]">Statuses</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Desktop-only: Trending #hashtags */}
+              <div className="hidden lg:block rounded-2xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                    <Hash className="h-3.5 w-3.5 text-[var(--cf-accent)]" />
+                    <span>Trending Topics</span>
+                  </h3>
+                  {activeHashtag && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveHashtag(null)}
+                      className="text-[11px] font-semibold text-[var(--cf-accent)] hover:underline"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                {trendingHashtags.length === 0 ? (
+                  <p className="text-xs leading-relaxed text-[var(--cf-muted)]">
+                    Add <span className="font-medium text-[var(--cf-ink)]">#topics</span> to your Buzz posts and trending hashtags will appear here.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {trendingHashtags.map(([tag, count]) => {
+                      const isSelected = activeHashtag === tag;
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() =>
+                            setActiveHashtag((prev) => (prev === tag ? null : tag))
+                          }
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                            isSelected
+                              ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                              : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:border-[var(--cf-accent)]/50 hover:bg-[var(--cf-surface-hover)]'
+                          }`}
+                        >
+                          <span>#{tag}</span>
+                          <span
+                            className={`text-[10px] tabular-nums ${
+                              isSelected ? 'opacity-85' : 'text-[var(--cf-muted)]'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </aside>
+
+            {/* Right Column: Feed Filter Tabs + Independent Scroll Timeline */}
+            <div className="min-w-0 flex-1 lg:min-h-0 lg:overflow-y-auto bg-[var(--cf-surface)]">
+              {/* 3. Feed Filter Tabs */}
+              <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-[var(--cf-border)] bg-[var(--cf-surface)]/95 px-4 lg:px-6 py-2.5 backdrop-blur-xs">
             <div className="flex items-center gap-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-1">
               {(
                 [
@@ -1300,7 +1452,7 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
                 return (
                   <article
                     key={item.id}
-                    className="px-4 py-3.5 transition-colors hover:bg-[var(--cf-surface-hover)]/45"
+                    className="px-4 lg:px-6 py-3.5 transition-colors hover:bg-[var(--cf-surface-hover)]/45"
                   >
                     {isRepost && (
                       <div className="mb-1.5 flex items-center gap-1.5 pl-9 text-[11px] font-medium text-[var(--cf-muted)]">
@@ -1614,6 +1766,8 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
               })}
             </div>
           )}
+            </div>
+          </div>
         </div>
       </div>
 
