@@ -4,13 +4,10 @@ import {
   CircleDot,
   LogOut,
   MessageSquare,
-  Moon,
   Phone,
   Search,
-  Sun,
   UserCircle2,
 } from 'lucide-react';
-import { useTheme } from '../../contexts/ThemeContext';
 import { Avatar } from '../ui/Avatar';
 import { BuzzChatMark } from '../ui/BuzzChatLogo';
 import type { Profile, RailTab } from '../../types/chat';
@@ -32,8 +29,6 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
   onSignOutRequest,
   variant = 'both',
 }) => {
-  const { resolvedTheme, toggleTheme } = useTheme();
-
   const navItems: Array<{
     id: RailTab;
     label: string;
@@ -99,20 +94,6 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
         </div>
 
         <div className="flex flex-col items-center gap-3">
-          <button
-            type="button"
-            onClick={toggleTheme}
-            title={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            aria-label="Toggle color theme"
-            className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--cf-rail-ink)]/75 hover:bg-[var(--cf-rail-hover)] hover:text-[var(--cf-rail-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-rail-ink)]"
-          >
-            {resolvedTheme === 'dark' ? (
-              <Sun className="h-4 w-4" />
-            ) : (
-              <Moon className="h-4 w-4" />
-            )}
-          </button>
-
           <button
             type="button"
             onClick={() => onSelectTab('profile')}
