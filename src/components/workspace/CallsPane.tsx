@@ -226,6 +226,15 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
 
   const normalizedSearch = searchQuery.trim().toLowerCase();
 
+  const filteredCallableChats = useMemo(() => {
+    if (!normalizedSearch) return callableChats;
+    return callableChats.filter(
+      ({ display }) =>
+        display.title.toLowerCase().includes(normalizedSearch) ||
+        display.subtitle.toLowerCase().includes(normalizedSearch)
+    );
+  }, [callableChats, normalizedSearch]);
+
   // Unified All + Missed calls list
   const parsedEntries = useMemo<ParsedCallEntry[]>(() => {
     return callMessages
@@ -437,7 +446,11 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search calls or scheduled meetings..."
+            placeholder={
+              addCallOpen
+                ? 'Search people or groups to call...'
+                : 'Search calls or scheduled meetings...'
+            }
             aria-label="Search calls"
             className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] py-2 pl-9 pr-8 text-sm text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--cf-accent)]"
           />
@@ -482,7 +495,10 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
 
           <button
             type="button"
-            onClick={() => setShowFavoritesOnly((prev) => !prev)}
+            onClick={() => {
+              setShowFavoritesOnly((prev) => !prev);
+              setAddCallOpen(false);
+            }}
             className={`flex flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[11px] font-medium transition-colors ${
               showFavoritesOnly
                 ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
@@ -558,97 +574,105 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
         )}
       </div>
 
-      {/* Add / Quick New Call Drawer */}
-      {addCallOpen && (
-        <div className="border-b border-[var(--cf-border)] bg-[var(--cf-canvas)]/70 p-3 space-y-2">
-          <div className="flex items-center justify-between">
+      {/* Add / Start a Call View (replaces call logs while open) */}
+      {addCallOpen ? (
+        <div className="flex flex-1 flex-col overflow-hidden bg-[var(--cf-surface)]">
+          <div className="flex shrink-0 items-center justify-between border-b border-[var(--cf-border)] px-4 py-2.5">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
               Start a call
             </p>
             <button
               type="button"
               onClick={() => setAddCallOpen(false)}
-              className="rounded p-0.5 text-[var(--cf-muted)] hover:text-[var(--cf-ink)]"
-              aria-label="Close new call drawer"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[var(--cf-muted)] hover:bg-[var(--cf-surface-hover)] hover:text-[var(--cf-ink)]"
+              aria-label="Close new call view"
             >
               <X className="h-3.5 w-3.5" />
+              <span>Close</span>
             </button>
           </div>
-          {callableChats.length === 0 ? (
-            <p className="py-1 text-xs text-[var(--cf-muted)]">
-              Accept or start a chat first to place voice and video calls.
-            </p>
-          ) : (
-            <div className="max-h-52 overflow-y-auto divide-y divide-[var(--cf-border)]/60 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)]">
-              {callableChats.map(({ conversation, display }) => {
-                const isOnline =
-                  !display.isGroup &&
-                  Boolean(
-                    display.otherProfile && onlineUserIds.has(display.otherProfile.id)
-                  );
-                return (
-                  <div
-                    key={conversation.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <Avatar
-                        name={display.title}
-                        src={display.avatarUrl}
-                        size="xs"
-                        isGroup={display.isGroup}
-                        isOnline={isOnline}
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-medium text-[var(--cf-ink)]">
-                          {display.title}
-                        </p>
-                        <p className="truncate text-[11px] text-[var(--cf-muted)]">
-                          {display.isGroup
-                            ? `${conversation.members.length} members`
-                            : isOnline
-                              ? 'Online'
-                              : display.subtitle}
-                        </p>
+          <div className="flex-1 overflow-y-auto">
+            {filteredCallableChats.length === 0 ? (
+              <EmptyState
+                icon={Phone}
+                title={normalizedSearch ? 'No matches found' : 'No contacts available'}
+                description={
+                  normalizedSearch
+                    ? `No people or groups matched "${searchQuery.trim()}".`
+                    : 'Accept or start a chat first to place voice and video calls.'
+                }
+              />
+            ) : (
+              <div className="divide-y divide-[var(--cf-border)]/70">
+                {filteredCallableChats.map(({ conversation, display }) => {
+                  const isOnline =
+                    !display.isGroup &&
+                    Boolean(
+                      display.otherProfile && onlineUserIds.has(display.otherProfile.id)
+                    );
+                  return (
+                    <div
+                      key={conversation.id}
+                      className="flex items-center justify-between gap-2 px-4 py-3 hover:bg-[var(--cf-surface-hover)] transition-colors"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <Avatar
+                          name={display.title}
+                          src={display.avatarUrl}
+                          size="md"
+                          isGroup={display.isGroup}
+                          isOnline={isOnline}
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-[var(--cf-ink)]">
+                            {display.title}
+                          </p>
+                          <p className="truncate text-xs text-[var(--cf-muted)]">
+                            {display.isGroup
+                              ? `${conversation.members.length} members`
+                              : isOnline
+                                ? 'Online'
+                                : display.subtitle}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={inCall}
+                          onClick={() => {
+                            setAddCallOpen(false);
+                            onStartCall({ conversation, callType: 'audio' });
+                          }}
+                          title="Voice call"
+                          aria-label={`Voice call ${display.title}`}
+                          className="rounded-lg p-2 text-[var(--cf-accent)] hover:bg-[var(--cf-canvas)] disabled:opacity-40"
+                        >
+                          <Phone className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={inCall}
+                          onClick={() => {
+                            setAddCallOpen(false);
+                            onStartCall({ conversation, callType: 'video' });
+                          }}
+                          title="Video call"
+                          aria-label={`Video call ${display.title}`}
+                          className="rounded-lg p-2 text-[var(--cf-accent)] hover:bg-[var(--cf-canvas)] disabled:opacity-40"
+                        >
+                          <Video className="h-4 w-4" />
+                        </button>
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={inCall}
-                        onClick={() => {
-                          setAddCallOpen(false);
-                          onStartCall({ conversation, callType: 'audio' });
-                        }}
-                        title="Voice call"
-                        aria-label={`Voice call ${display.title}`}
-                        className="rounded-lg p-1.5 text-[var(--cf-accent)] hover:bg-[var(--cf-surface)] disabled:opacity-40"
-                      >
-                        <Phone className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={inCall}
-                        onClick={() => {
-                          setAddCallOpen(false);
-                          onStartCall({ conversation, callType: 'video' });
-                        }}
-                        title="Video call"
-                        aria-label={`Video call ${display.title}`}
-                        className="rounded-lg p-1.5 text-[var(--cf-accent)] hover:bg-[var(--cf-surface)] disabled:opacity-40"
-                      >
-                        <Video className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
-      )}
-
-      {/* Main Scrollable Calls Body */}
+      ) : (
+      /* Main Scrollable Calls Body */
       <div className="flex-1 overflow-y-auto">
         {/* Favourites Quick Call Strip (when Favourites button is active) */}
         {showFavoritesOnly && (
@@ -940,6 +964,7 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Schedule Call Modal */}
       {scheduleOpen && (
