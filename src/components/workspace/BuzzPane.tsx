@@ -719,9 +719,9 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
           {!statusMissingTable && (
             <section
               aria-label="24-hour status updates"
-              className="border-b border-[var(--cf-border)] px-4 py-3"
+              className="border-b border-[var(--cf-border)] px-3 py-2"
             >
-              <div className="flex items-start gap-3.5 overflow-x-auto pb-1">
+              <div className="flex items-start gap-3.5 overflow-x-auto px-1 py-1.5">
                 {/* My Status Circle */}
                 <div className="flex w-16 shrink-0 flex-col items-center gap-1">
                   <div className="relative">
