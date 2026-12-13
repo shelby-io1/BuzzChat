@@ -4,12 +4,11 @@
 create extension if not exists pgcrypto;
 create extension if not exists pg_trgm;
 
--- 1. PROFILES
+-- 1. PROFILES (Public-safe profile fields only; private emails stay in auth.users)
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   username text unique not null,
   full_name text not null,
-  email text,
   avatar_url text,
   bio text not null default '',
   last_seen_at timestamptz not null default now(),
@@ -21,6 +20,8 @@ create table if not exists public.profiles (
 
 alter table public.profiles
   add column if not exists is_private_account boolean not null default false;
+alter table public.profiles
+  drop column if exists email;
 
 create index if not exists idx_profiles_username_trgm on public.profiles using gin (username gin_trgm_ops);
 create index if not exists idx_profiles_full_name_trgm on public.profiles using gin (full_name gin_trgm_ops);
@@ -764,7 +765,7 @@ create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 declare
   v_base_username text;
@@ -782,8 +783,8 @@ begin
     v_username := substr(v_base_username, 1, 24) || '_' || substr(replace(new.id::text, '-', ''), 1, 5);
   end if;
 
-  insert into public.profiles (id, username, full_name, email)
-  values (new.id, v_username, v_full_name, new.email)
+  insert into public.profiles (id, username, full_name)
+  values (new.id, v_username, v_full_name)
   on conflict (id) do nothing;
 
   insert into public.user_settings (user_id)
@@ -1163,7 +1164,8 @@ create policy "message_deletions_delete_own"
   to authenticated
   using (user_id = auth.uid());
 
--- USER STATUSES POLICIES (Visible to self, everyone if author is Public, or accepted conversation partners if Private)
+-- USER STATUSES POLICIES (Visible to self, everyone if author is Public, or accepted DIRECT conversation partners if Private)
+-- Matches record_status_view() audience enforcement exactly.
 drop policy if exists "statuses_select_connected" on public.user_statuses;
 create policy "statuses_select_connected"
   on public.user_statuses for select
@@ -1185,6 +1187,7 @@ create policy "statuses_select_connected"
               on c.id = m1.conversation_id
             where m1.user_id = auth.uid()
               and m2.user_id = user_statuses.user_id
+              and c.type = 'direct'
               and c.request_status = 'accepted'
           )
         )
@@ -1227,7 +1230,7 @@ returns table (
 language sql
 security definer
 stable
-set search_path = public
+set search_path = pg_catalog, public
 as $$
   select
     p.id as user_id,
@@ -1254,7 +1257,7 @@ returns table (
 language sql
 security definer
 stable
-set search_path = public
+set search_path = pg_catalog, public
 as $$
   select
     sv.id as view_id,
@@ -1285,7 +1288,7 @@ create or replace function public.record_status_view(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 declare
   v_caller uuid := auth.uid();
@@ -1967,7 +1970,7 @@ returns boolean
 language sql
 security definer
 stable
-set search_path = public
+set search_path = pg_catalog, public
 as $$
   select not exists (
     select 1
@@ -1976,29 +1979,40 @@ as $$
   );
 $$;
 
--- RESOLVE LOGIN EMAIL BY USERNAME (Allows signing in with username or email)
+-- SERVER-ONLY RESOLVE LOGIN EMAIL BY USERNAME (Restricted exclusively to service_role; never callable from browser)
 create or replace function public.resolve_login_email(p_identifier text)
 returns text
 language sql
 security definer
 stable
-set search_path = public, auth
+set search_path = pg_catalog, public, auth
 as $$
-  select coalesce(p.email, u.email)
+  select u.email
   from public.profiles p
-  left join auth.users u on u.id = p.id
+  join auth.users u on u.id = p.id
   where lower(p.username) = lower(trim(regexp_replace(coalesce(p_identifier, ''), '^@+', '')))
   limit 1;
 $$;
 
--- PRIVACY-AWARE DIRECTORY SEARCH
+-- PRIVACY-AWARE DIRECTORY SEARCH (Returns approved public profile fields only — never email)
 -- Matches exact @username, or partial full_name only when the target user opted in via user_settings.allow_search_by_name.
+drop function if exists public.search_directory_users(text);
 create or replace function public.search_directory_users(p_query text)
-returns setof public.profiles
+returns table (
+  id uuid,
+  username text,
+  full_name text,
+  avatar_url text,
+  bio text,
+  last_seen_at timestamptz,
+  created_at timestamptz,
+  updated_at timestamptz,
+  is_private_account boolean
+)
 language plpgsql
 security definer
 stable
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 declare
   v_caller uuid := auth.uid();
@@ -2016,21 +2030,6 @@ begin
     p.id,
     p.username,
     p.full_name,
-    case
-      when coalesce(s.is_private_account, false)
-        and not exists (
-          select 1
-          from public.conversation_members m1
-          join public.conversation_members m2 on m2.conversation_id = m1.conversation_id
-          join public.conversations c on c.id = m1.conversation_id
-          where m1.user_id = v_caller
-            and m2.user_id = p.id
-            and c.type = 'direct'
-            and c.request_status = 'accepted'
-        )
-      then null::text
-      else p.email
-    end as email,
     p.avatar_url,
     case
       when coalesce(s.is_private_account, false)
@@ -2054,6 +2053,7 @@ begin
   from public.profiles p
   left join public.user_settings s on s.user_id = p.id
   where p.id <> v_caller
+    and not public.is_blocked_between(p.id, v_caller)
     and (
       lower(p.username) = lower(v_clean)
       or (
@@ -2392,6 +2392,37 @@ revoke insert, update, delete on table public.status_views from authenticated, a
 grant all on all tables in schema public to service_role;
 grant usage, select on all sequences in schema public to authenticated, service_role;
 
+-- Revoke PostgreSQL default PUBLIC execution privileges on BuzzChat functions before granting least-privilege access
+revoke all on function public.is_community_member(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.is_community_admin(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.create_space_conversation(text, text, uuid[], text, boolean, uuid, text, text) from public, anon, authenticated;
+revoke all on function public.update_my_anonymous_identity(uuid, text, text) from public, anon, authenticated;
+revoke all on function public.create_community(text, text, uuid[], uuid[]) from public, anon, authenticated;
+revoke all on function public.get_status_anonymous_permissions(uuid[]) from public, anon, authenticated;
+revoke all on function public.get_my_status_views(uuid[]) from public, anon, authenticated;
+revoke all on function public.record_status_view(uuid) from public, anon, authenticated;
+revoke all on function public.is_conversation_member(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.is_conversation_admin(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.is_account_private(uuid) from public, anon, authenticated;
+revoke all on function public.is_blocked_between(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.can_view_user_content(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.can_view_buzz_post(uuid, text, uuid[], uuid) from public, anon, authenticated;
+revoke all on function public.create_direct_conversation(uuid) from public, anon, authenticated;
+revoke all on function public.create_group_conversation(text, text, uuid[]) from public, anon, authenticated;
+revoke all on function public.can_send_message_in_conversation(uuid, uuid, text) from public, anon, authenticated;
+revoke all on function public.accept_conversation_request(uuid) from public, anon, authenticated;
+revoke all on function public.decline_conversation_request(uuid) from public, anon, authenticated;
+revoke all on function public.mark_pending_messages_delivered() from public, anon, authenticated;
+revoke all on function public.is_username_available(text) from public, anon, authenticated;
+revoke all on function public.resolve_login_email(text) from public, anon, authenticated;
+revoke all on function public.search_directory_users(text) from public, anon, authenticated;
+revoke all on function public.sync_account_privacy_from_settings() from public, anon, authenticated;
+revoke all on function public.guard_conversation_request_status() from public, anon, authenticated;
+revoke all on function public.handle_new_user() from public, anon, authenticated;
+revoke all on function public.sync_conversation_last_message() from public, anon, authenticated;
+revoke all on function public.resync_conversation_after_message_delete() from public, anon, authenticated;
+revoke all on function public.prevent_non_admin_role_change() from public, anon, authenticated;
+
 grant execute on function public.is_community_member(uuid, uuid) to authenticated;
 grant execute on function public.is_community_admin(uuid, uuid) to authenticated;
 grant execute on function public.create_space_conversation(text, text, uuid[], text, boolean, uuid, text, text) to authenticated;
@@ -2414,6 +2445,6 @@ grant execute on function public.accept_conversation_request(uuid) to authentica
 grant execute on function public.decline_conversation_request(uuid) to authenticated;
 grant execute on function public.mark_pending_messages_delivered() to authenticated;
 grant execute on function public.is_username_available(text) to anon, authenticated;
-grant execute on function public.resolve_login_email(text) to anon, authenticated;
+grant execute on function public.resolve_login_email(text) to service_role;
 grant execute on function public.search_directory_users(text) to authenticated;
 

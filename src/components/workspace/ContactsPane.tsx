@@ -81,8 +81,7 @@ export const ContactsPane: React.FC<ContactsPaneProps> = ({
     return (
       (c.nickname ?? '').toLowerCase().includes(q) ||
       (c.profile?.full_name ?? '').toLowerCase().includes(q) ||
-      (c.profile?.username ?? '').toLowerCase().includes(q) ||
-      (c.profile?.email ?? '').toLowerCase().includes(q)
+      (c.profile?.username ?? '').toLowerCase().includes(q)
     );
   });
 

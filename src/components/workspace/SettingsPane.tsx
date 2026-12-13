@@ -501,7 +501,7 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
       app: 'BuzzChat',
       account: {
         id: user?.id ?? null,
-        email: profile?.email ?? user?.email ?? null,
+        email: user?.email ?? null,
         username: profile?.username ?? null,
         full_name: profile?.full_name ?? null,
         bio: profile?.bio ?? '',
@@ -824,7 +824,7 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                     <div className="min-w-0">
                       <p className="text-[11px] text-[var(--cf-muted)]">Email</p>
                       <p className="truncate text-xs font-medium text-[var(--cf-ink)]">
-                        {profile?.email || user?.email || '—'}
+                        {user?.email || '—'}
                       </p>
                     </div>
                   </div>

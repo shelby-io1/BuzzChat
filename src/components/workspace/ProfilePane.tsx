@@ -330,7 +330,7 @@ export const ProfilePane: React.FC<ProfilePaneProps> = ({
               {profile.full_name}
             </p>
             <p className="text-xs text-[var(--cf-muted)]">
-              @{profile.username} · {profile.email || user.email}
+              @{profile.username} · {user.email}
             </p>
           </div>
         </div>

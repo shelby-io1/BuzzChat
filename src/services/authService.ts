@@ -1,6 +1,45 @@
 import { getSupabaseClient } from '../lib/supabase';
 import type { Profile } from '../types/chat';
 
+function isEmailIdentifier(identifier: string): boolean {
+  const trimmed = identifier.trim();
+  return trimmed.includes('@') && !trimmed.startsWith('@');
+}
+
+async function callServerLoginApi(payload: {
+  action: 'signin' | 'resend' | 'verify_otp';
+  identifier: string;
+  password?: string;
+  token?: string;
+  emailRedirectTo?: string;
+}): Promise<{ access_token?: string; refresh_token?: string; ok?: boolean }> {
+  const res = await fetch('/api/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      'Username sign-in requires the deployed /api/login endpoint. Please sign in with your email address.'
+    );
+  }
+
+  const data = (await res.json()) as {
+    error?: string;
+    access_token?: string;
+    refresh_token?: string;
+    ok?: boolean;
+  };
+
+  if (!res.ok) {
+    throw new Error(data.error || 'Authentication request failed.');
+  }
+
+  return data;
+}
+
 export const authService = {
   async signUp(params: {
     email: string;
@@ -42,79 +81,101 @@ export const authService = {
     return data;
   },
 
-  async resolveLoginEmail(identifier: string): Promise<string> {
+  async signIn(identifier: string, password: string) {
     const trimmed = identifier.trim();
     if (!trimmed) {
       throw new Error('Please enter your email address or username.');
     }
 
-    // Standard email address (contains @ after the first character)
-    if (trimmed.includes('@') && !trimmed.startsWith('@')) {
-      return trimmed.toLowerCase();
-    }
-
-    const cleanUsername = trimmed.replace(/^@+/, '').toLowerCase();
-    if (cleanUsername.length < 2) {
-      throw new Error('Invalid login credentials.');
-    }
-
     const supabase = getSupabaseClient();
-    const { data, error } = await supabase.rpc('resolve_login_email', {
-      p_identifier: cleanUsername,
+    if (isEmailIdentifier(trimmed)) {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: trimmed.toLowerCase(),
+        password,
+      });
+      if (error) throw error;
+      return data;
+    }
+
+    const serverSession = await callServerLoginApi({
+      action: 'signin',
+      identifier: trimmed,
+      password,
     });
 
-    if (error) {
-      const code = (error as { code?: string }).code;
-      if (code === 'PGRST202' || code === '42883') {
-        throw new Error(
-          'Username login requires the latest Supabase SQL function. Please sign in with your email for now.'
-        );
-      }
-      throw error;
-    }
-
-    if (!data || typeof data !== 'string') {
+    if (!serverSession.access_token || !serverSession.refresh_token) {
       throw new Error('Invalid login credentials.');
     }
 
-    return data.trim().toLowerCase();
-  },
-
-  async signIn(identifier: string, password: string) {
-    const supabase = getSupabaseClient();
-    const resolvedEmail = await this.resolveLoginEmail(identifier);
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: resolvedEmail,
-      password,
+    const { data, error } = await supabase.auth.setSession({
+      access_token: serverSession.access_token,
+      refresh_token: serverSession.refresh_token,
     });
     if (error) throw error;
     return data;
   },
 
   async resendVerificationEmail(identifier: string) {
+    const trimmed = identifier.trim();
+    if (!trimmed) {
+      throw new Error('Please enter your email address or username.');
+    }
+
     const supabase = getSupabaseClient();
-    const resolvedEmail = await this.resolveLoginEmail(identifier);
-    const { error } = await supabase.auth.resend({
-      type: 'signup',
-      email: resolvedEmail,
-      options: {
-        emailRedirectTo: `${window.location.origin}/login`,
-      },
+    if (isEmailIdentifier(trimmed)) {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: trimmed.toLowerCase(),
+        options: {
+          emailRedirectTo: `${window.location.origin}/login`,
+        },
+      });
+      if (error) throw error;
+      return;
+    }
+
+    await callServerLoginApi({
+      action: 'resend',
+      identifier: trimmed,
+      emailRedirectTo: `${window.location.origin}/login`,
     });
-    if (error) throw error;
   },
 
   async verifyEmailOtp(identifier: string, token: string) {
-    const supabase = getSupabaseClient();
-    const resolvedEmail = await this.resolveLoginEmail(identifier);
+    const trimmed = identifier.trim();
+    if (!trimmed) {
+      throw new Error('Please enter your email address or username.');
+    }
+
     const cleanToken = token.trim().replace(/\s+/g, '');
     if (cleanToken.length < 6) {
       throw new Error('Please enter the verification code from your email.');
     }
-    const { data, error } = await supabase.auth.verifyOtp({
-      email: resolvedEmail,
+
+    const supabase = getSupabaseClient();
+    if (isEmailIdentifier(trimmed)) {
+      const { data, error } = await supabase.auth.verifyOtp({
+        email: trimmed.toLowerCase(),
+        token: cleanToken,
+        type: 'signup',
+      });
+      if (error) throw error;
+      return data;
+    }
+
+    const serverSession = await callServerLoginApi({
+      action: 'verify_otp',
+      identifier: trimmed,
       token: cleanToken,
-      type: 'signup',
+    });
+
+    if (!serverSession.access_token || !serverSession.refresh_token) {
+      throw new Error('Invalid or expired verification code.');
+    }
+
+    const { data, error } = await supabase.auth.setSession({
+      access_token: serverSession.access_token,
+      refresh_token: serverSession.refresh_token,
     });
     if (error) throw error;
     return data;
@@ -158,7 +219,6 @@ export const authService = {
           id: userId,
           username: rawUsername,
           full_name: fullName,
-          email: email ?? null,
         },
         { onConflict: 'id' }
       )
@@ -175,7 +235,6 @@ export const authService = {
               id: userId,
               username: uniqueUsername,
               full_name: fullName,
-              email: email ?? null,
             },
             { onConflict: 'id' }
           )
