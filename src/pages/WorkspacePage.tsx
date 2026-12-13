@@ -21,7 +21,6 @@ import {
   ConversationListPane,
   type ChatListViewMode,
 } from '../components/workspace/ConversationListPane';
-import { GroupsPane } from '../components/workspace/GroupsPane';
 import { CallsPane } from '../components/workspace/CallsPane';
 import { BuzzPane } from '../components/workspace/BuzzPane';
 import { SearchPane } from '../components/workspace/SearchPane';
@@ -222,23 +221,15 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const totalUnread = useMemo(
     () =>
       conversations.reduce((acc, c) => {
-        if (c.type !== 'direct') return acc;
         const myMem = c.members.find((m) => m.user_id === currentUserId);
         if (myMem?.is_archived || myMem?.is_locked) return acc;
-        if (c.request_status === 'pending' && c.requested_by !== currentUserId) {
+        if (
+          c.type === 'direct' &&
+          c.request_status === 'pending' &&
+          c.requested_by !== currentUserId
+        ) {
           return acc + 1;
         }
-        return acc + c.unread_count;
-      }, 0),
-    [conversations, currentUserId]
-  );
-
-  const groupsUnread = useMemo(
-    () =>
-      conversations.reduce((acc, c) => {
-        if (c.type !== 'group') return acc;
-        const myMem = c.members.find((m) => m.user_id === currentUserId);
-        if (myMem?.is_archived || myMem?.is_locked) return acc;
         return acc + c.unread_count;
       }, 0),
     [conversations, currentUserId]
@@ -748,11 +739,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 });
                 notif.onclick = () => {
                   window.focus();
-                  const targetPath =
-                    conv?.type === 'group'
-                      ? `/app/groups/${newMsg.conversation_id}`
-                      : `/app/chat/${newMsg.conversation_id}`;
-                  navigate(targetPath);
+                  setActiveTab('chats');
+                  navigate(`/app/chat/${newMsg.conversation_id}`);
                   notif.close();
                 };
               }
@@ -1285,8 +1273,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     if (tab === 'chats') {
       setChatViewMode('chats');
       navigate('/app');
-    } else if (tab === 'groups') {
-      navigate('/app/groups');
     } else if (tab === 'buzz') {
       navigate('/app/buzz');
     } else if (tab === 'calls') {
@@ -1360,13 +1346,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const handleSelectConversation = (conversationId: string, jumpId?: string) => {
     setInspectedProfile(null);
     if (jumpId) setJumpTargetMessageId(jumpId);
-    const target = conversationsRef.current.find((c) => c.id === conversationId);
-    if (target?.type === 'group') {
-      setActiveTab('groups');
-      navigate(`/app/groups/${conversationId}`);
-    } else {
-      navigate(`/app/chat/${conversationId}`);
-    }
+    setActiveTab('chats');
+    navigate(`/app/chat/${conversationId}`);
   };
 
   const handleStartDirectChat = async (targetUserId: string) => {
@@ -1397,8 +1378,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     try {
       const convId = await conversationService.createGroupConversation(params);
       await Promise.all([loadConversations(), loadChatControls()]);
-      setActiveTab('groups');
-      navigate(`/app/groups/${convId}`);
+      setActiveTab('chats');
+      setChatViewMode('chats');
+      navigate(`/app/chat/${convId}`);
       const label =
         params.groupKind === 'anonymous'
           ? 'Anonymous group'
@@ -1424,7 +1406,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     try {
       await communityService.createCommunity(params);
       await Promise.all([loadConversations(), loadChatControls()]);
-      setActiveTab('groups');
+      setActiveTab('chats');
+      setChatViewMode('chats');
       showToast(`Community "${params.name}" created.`, 'success');
     } catch (err: unknown) {
       showToast(
@@ -2248,7 +2231,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             activeTab={activeTab}
             onSelectTab={handleSelectTab}
             totalUnread={totalUnread}
-            groupsUnread={groupsUnread}
             notificationsUnread={unreadNotificationsCount}
             onOpenNotifications={() => setNotificationsOpen(true)}
             showModerationTab={canAccessModeration}
@@ -2289,6 +2271,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 onRequestOpenLocked={handleRequestOpenLocked}
                 onRelockChats={handleRelockChats}
                 conversations={conversations}
+                communities={communities}
                 chatLists={chatLists}
                 blockedUserIds={blockedUserIds}
                 contactsMap={contactsMap}
@@ -2307,6 +2290,14 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   setInfoOpen(true);
                 }}
                 onNewChat={() => setNewChatOpen(true)}
+                onOpenNewSpace={(kind, community) =>
+                  setNewGroupModal({
+                    open: true,
+                    kind,
+                    community: community ?? null,
+                  })
+                }
+                onOpenNewCommunity={() => setNewCommunityOpen(true)}
                 onTogglePin={handleTogglePin}
                 onToggleFavorite={handleToggleFavorite}
                 onOpenAddToList={setConversationForList}
@@ -2318,29 +2309,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   void handleToggleBlockUser(uid, name, blocked)
                 }
                 onRequestDeleteConversation={setConversationToDelete}
-              />
-            )}
-
-            {activeTab === 'groups' && (
-              <GroupsPane
-                conversations={conversations}
-                communities={communities}
-                loading={loadingConversations}
-                activeConversationId={activeConversationId}
-                contactsMap={contactsMap}
-                currentUserId={currentUserId}
-                onSelectConversation={(convId) => {
-                  setInspectedProfile(null);
-                  navigate(`/app/groups/${convId}`);
-                }}
-                onOpenNewSpace={(kind, community) =>
-                  setNewGroupModal({
-                    open: true,
-                    kind,
-                    community: community ?? null,
-                  })
-                }
-                onOpenNewCommunity={() => setNewCommunityOpen(true)}
               />
             )}
 
@@ -2493,7 +2461,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               activeTab={activeTab}
               onSelectTab={handleSelectTab}
               totalUnread={totalUnread}
-              groupsUnread={groupsUnread}
               notificationsUnread={unreadNotificationsCount}
               onOpenNotifications={() => setNotificationsOpen(true)}
               showModerationTab={canAccessModeration}
@@ -2532,9 +2499,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               infoOpen={infoOpen}
               jumpTargetMessageId={jumpTargetMessageId}
               onClearJumpTarget={() => setJumpTargetMessageId(null)}
-              onBackMobile={() =>
-                navigate(activeTab === 'groups' ? '/app/groups' : '/app')
-              }
+              onBackMobile={() => navigate('/app')}
               onToggleInfo={() => setInfoOpen((prev) => !prev)}
               onToggleMute={() =>
                 void handleToggleMute(

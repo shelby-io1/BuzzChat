@@ -7,7 +7,6 @@ import {
   Search,
   Shield,
   UserCircle2,
-  Users,
   Zap,
 } from 'lucide-react';
 import { Avatar } from '../ui/Avatar';
@@ -18,7 +17,6 @@ interface NavigationRailProps {
   activeTab: RailTab;
   onSelectTab: (tab: RailTab) => void;
   totalUnread: number;
-  groupsUnread?: number;
   notificationsUnread?: number;
   onOpenNotifications?: () => void;
   showModerationTab?: boolean;
@@ -31,7 +29,6 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
   activeTab,
   onSelectTab,
   totalUnread,
-  groupsUnread = 0,
   notificationsUnread = 0,
   onOpenNotifications,
   showModerationTab = false,
@@ -46,8 +43,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
   }> = [
-    { id: 'chats', label: 'Chats', mobileLabel: 'Chats', icon: MessageSquare, badge: totalUnread },
-    { id: 'groups', label: 'Groups, Channels & Communities', mobileLabel: 'Groups', icon: Users, badge: groupsUnread },
+    { id: 'chats', label: 'Chats & Groups', mobileLabel: 'Chats', icon: MessageSquare, badge: totalUnread },
     { id: 'buzz', label: 'Buzz & Status', mobileLabel: 'Buzz', icon: Zap },
     { id: 'calls', label: 'Calls', mobileLabel: 'Calls', icon: Phone },
     { id: 'search', label: 'Search', mobileLabel: 'Search', icon: Search },

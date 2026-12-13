@@ -39,7 +39,7 @@ interface SearchPaneProps {
   onOpenConversation: (conversationId: string) => void;
   onInspectProfile: (profile: Profile) => void;
   onOpenShareHandle: () => void;
-  onOpenTab?: (tab: 'groups' | 'buzz') => void;
+  onOpenTab?: (tab: 'chats' | 'buzz') => void;
 }
 
 const SEARCH_CATEGORIES: Array<{ id: GlobalSearchCategory; label: string }> = [
@@ -258,7 +258,7 @@ export const SearchPane: React.FC<SearchPaneProps> = ({
       return;
     }
     if (item.category === 'communities') {
-      onOpenTab?.('groups');
+      onOpenTab?.('chats');
     }
   };
 

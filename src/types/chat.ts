@@ -458,4 +458,4 @@ export interface ModerationAppeal {
   created_at: string;
 }
 
-export type RailTab = 'chats' | 'groups' | 'buzz' | 'calls' | 'search' | 'profile' | 'moderation';
+export type RailTab = 'chats' | 'buzz' | 'calls' | 'search' | 'profile' | 'moderation';

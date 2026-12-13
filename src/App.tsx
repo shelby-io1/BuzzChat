@@ -46,7 +46,7 @@ export default function App() {
                     path="/app/groups"
                     element={
                       <ProtectedRoute>
-                        <WorkspacePage initialTab="groups" />
+                        <WorkspacePage initialTab="chats" />
                       </ProtectedRoute>
                     }
                   />
@@ -54,7 +54,7 @@ export default function App() {
                     path="/app/groups/:conversationId"
                     element={
                       <ProtectedRoute>
-                        <WorkspacePage initialTab="groups" />
+                        <WorkspacePage initialTab="chats" />
                       </ProtectedRoute>
                     }
                   />
