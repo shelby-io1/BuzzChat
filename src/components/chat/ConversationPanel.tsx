@@ -714,6 +714,7 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
             </div>
           )}
           <MessageComposer
+            key={conversation.id}
             replyingTo={replyingTo}
             onCancelReply={() => setReplyingTo(null)}
             enterToSend={enterToSend}

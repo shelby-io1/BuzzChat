@@ -23,6 +23,7 @@ import { Avatar } from '../ui/Avatar';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { formatConversationDate, formatFileSize, formatLastSeen, isSafeUrl } from '../../utils/formatters';
 import { getConversationDisplay } from '../../utils/conversationHelpers';
+import { isAudioAttachment } from '../../utils/voiceHelpers';
 import { useToast } from '../../contexts/ToastContext';
 import type { Attachment, Contact, Conversation, ConversationMember, Profile } from '../../types/chat';
 
@@ -250,7 +251,9 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
 
   const display = getConversationDisplay(conversation, currentUserId, contactsMap);
   const images = attachments.filter((a) => a.kind === 'image');
-  const documents = attachments.filter((a) => a.kind === 'document');
+  const documents = attachments.filter(
+    (a) => a.kind === 'document' && !isAudioAttachment(a)
+  );
 
   const handleSaveGroupMeta = async (e: React.FormEvent) => {
     e.preventDefault();

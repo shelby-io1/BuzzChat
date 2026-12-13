@@ -20,6 +20,12 @@ import {
   parseCallLogMessage,
 } from '../../utils/callHelpers';
 import { storageService } from '../../services/storageService';
+import {
+  isAudioAttachment,
+  parseDurationFromFileName,
+  parseVoiceMessageMarker,
+} from '../../utils/voiceHelpers';
+import { VoiceMessagePlayer } from './VoiceMessagePlayer';
 import type { Attachment, Message, MessageReaction } from '../../types/chat';
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '🙏', '🎉'];
@@ -28,6 +34,7 @@ const SWIPE_REPLY_THRESHOLD = 54;
 const SWIPE_MAX_OFFSET = 76;
 
 function isVideoAttachment(att: Attachment): boolean {
+  if (isAudioAttachment(att)) return false;
   return (
     att.mime_type.startsWith('video/') ||
     /\.(mp4|webm|mov|m4v)$/i.test(att.file_name)
@@ -157,6 +164,14 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const callLog = useMemo(
     () => (isDeleted ? null : parseCallLogMessage(message.content)),
     [isDeleted, message.content]
+  );
+  const voiceMarker = useMemo(
+    () => (isDeleted ? null : parseVoiceMessageMarker(message.content)),
+    [isDeleted, message.content]
+  );
+  const hasAudioAttachment = useMemo(
+    () => Boolean(message.attachments?.some((att) => isAudioAttachment(att))),
+    [message.attachments]
   );
 
   const groupedReactions = useMemo(() => {
@@ -475,7 +490,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             <>
               {/* Attachments */}
               {message.attachments && message.attachments.length > 0 && (
-                <div className="mb-1.5 space-y-2">
+                <div className={voiceMarker ? '' : 'mb-1.5 space-y-2'}>
                   {message.attachments.map((att) =>
                     att.kind === 'image' && isSafeUrl(att.signed_url) ? (
                       <button
@@ -492,6 +507,18 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                           className="max-h-48 max-w-[220px] sm:max-w-[250px] w-auto object-cover"
                         />
                       </button>
+                    ) : isAudioAttachment(att) ? (
+                      <VoiceMessagePlayer
+                        key={att.id}
+                        src={isSafeUrl(att.signed_url) ? att.signed_url : undefined}
+                        seedId={att.id || message.id}
+                        isOwn={isOwn}
+                        fallbackDurationSeconds={
+                          voiceMarker?.durationSeconds ||
+                          parseDurationFromFileName(att.file_name)
+                        }
+                        pending={!isSafeUrl(att.signed_url)}
+                      />
                     ) : isVideoAttachment(att) && isSafeUrl(att.signed_url) ? (
                       <div
                         key={att.id}
@@ -545,8 +572,18 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 </div>
               )}
 
+              {/* Pending optimistic voice note before attachment finishes uploading */}
+              {voiceMarker && !hasAudioAttachment && (
+                <VoiceMessagePlayer
+                  seedId={message.id}
+                  isOwn={isOwn}
+                  fallbackDurationSeconds={voiceMarker.durationSeconds}
+                  pending
+                />
+              )}
+
               {/* Message Text */}
-              {message.content && (
+              {message.content && !voiceMarker && (
                 <p
                   style={{ fontSize: 'var(--cf-msg-font-size, 14.5px)' }}
                   className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed"
@@ -613,7 +650,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 >
                   <Reply className="h-3.5 w-3.5" />
                 </button>
-                {isOwn && message.message_type === 'text' && (
+                {isOwn && message.message_type === 'text' && !voiceMarker && !hasAudioAttachment && (
                   <button
                     type="button"
                     onClick={() => {

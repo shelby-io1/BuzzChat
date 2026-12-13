@@ -1,3 +1,5 @@
+import { formatVoiceDuration, parseVoiceMessageMarker } from './voiceHelpers';
+
 export type CallLogType = 'audio' | 'video';
 export type CallLogOutcome = 'completed' | 'missed' | 'declined';
 
@@ -42,6 +44,13 @@ export function formatCallDurationShort(seconds: number): string {
 }
 
 export function formatCallLogPreview(content: string | null | undefined): string | null {
+  const voice = parseVoiceMessageMarker(content);
+  if (voice) {
+    return voice.durationSeconds > 0
+      ? `Voice message · ${formatVoiceDuration(voice.durationSeconds)}`
+      : 'Voice message';
+  }
+
   const parsed = parseCallLogMessage(content);
   if (!parsed) return null;
 
