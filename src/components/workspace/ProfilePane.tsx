@@ -4,6 +4,7 @@ import {
   Camera,
   Check,
   Image as ImageIcon,
+  LogOut,
   RefreshCw,
   Trash2,
   X,
@@ -254,6 +255,16 @@ export const ProfilePane: React.FC<ProfilePaneProps> = ({
             Identity, privacy, and app settings
           </p>
         </div>
+        <button
+          type="button"
+          onClick={onSignOutRequest}
+          aria-label="Sign out"
+          title="Sign out"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--cf-danger)] hover:bg-[var(--cf-danger-bg)] transition-colors"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          <span>Sign out</span>
+        </button>
       </div>
 
       {/* Merged Profile | Settings Tabs */}

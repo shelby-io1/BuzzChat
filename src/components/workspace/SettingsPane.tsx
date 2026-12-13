@@ -17,6 +17,7 @@ import {
   Info,
   LifeBuoy,
   Lock,
+  LogOut,
   Mail,
   MessageSquare,
   Monitor,
@@ -168,6 +169,7 @@ interface SettingsPaneProps {
 }
 
 export const SettingsPane: React.FC<SettingsPaneProps> = ({
+  onSignOutRequest,
   onOpenShareHandle,
   onOpenArchived,
   onRefreshConversations,
@@ -912,6 +914,24 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
               );
             })}
           </nav>
+
+          {onSignOutRequest && (
+            <div className="mt-3 border-t border-[var(--cf-border)] pt-3">
+              <button
+                type="button"
+                onClick={onSignOutRequest}
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[var(--cf-danger)] transition-colors hover:bg-[var(--cf-danger-bg)] focus-visible:outline-2 focus-visible:outline-[var(--cf-danger)]"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--cf-danger-bg)] text-[var(--cf-danger)]">
+                  <LogOut className="h-4 w-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold">Sign Out</p>
+                  <p className="text-xs opacity-80">Log out of BuzzChat on this device</p>
+                </div>
+              </button>
+            </div>
+          )}
 
           <div className="mt-4 flex items-center justify-center gap-2 border-t border-[var(--cf-border)] pt-4 pb-2 text-[11px] text-[var(--cf-muted)]">
             <BuzzChatMark size={18} animated={false} />
