@@ -188,28 +188,6 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
     return { name, emoji: parsed.emoji, color: parsed.color };
   }, [settings?.anonymous_status_name, settings?.anonymous_status_avatar]);
 
-  const handleToggleAnonymousViewing = async () => {
-    if (togglingAnonView) return;
-    const next = !anonymousViewingEnabled;
-    setTogglingAnonView(true);
-    try {
-      await updateUserSettings({ anonymous_status_viewing: next });
-      showToast(
-        next
-          ? `Anonymous status viewing ON (as ${secretIdentity.name}).`
-          : 'Anonymous status viewing OFF (normal profile mode).',
-        'info'
-      );
-    } catch (err: unknown) {
-      showToast(
-        err instanceof Error ? err.message : 'Unable to update anonymous viewing.',
-        'error'
-      );
-    } finally {
-      setTogglingAnonView(false);
-    }
-  };
-
   // --- 24h Status State ---
   const [statuses, setStatuses] = useState<UserStatus[]>([]);
   const [statusMissingTable, setStatusMissingTable] = useState(false);
@@ -300,6 +278,29 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
       console.error('Failed to load statuses:', err);
     }
   }, [currentUserId]);
+
+  const handleToggleAnonymousViewing = async () => {
+    if (togglingAnonView) return;
+    const next = !anonymousViewingEnabled;
+    setTogglingAnonView(true);
+    try {
+      await updateUserSettings({ anonymous_status_viewing: next });
+      void loadStatuses();
+      showToast(
+        next
+          ? `Anonymous status viewing ON (as ${secretIdentity.name}).`
+          : 'Anonymous status viewing OFF (normal profile mode).',
+        'info'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to update anonymous viewing.',
+        'error'
+      );
+    } finally {
+      setTogglingAnonView(false);
+    }
+  };
 
   const loadFeed = useCallback(
     async (silent = false) => {
@@ -462,6 +463,7 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
     >();
     for (const s of statuses) {
       if (s.user_id === currentUserId || !s.author) continue;
+      if (anonymousViewingEnabled && s.allow_anonymous_views === false) continue;
       const viewed = Boolean(s.views?.some((v) => v.viewer_id === currentUserId));
       const existing = byUser.get(s.user_id);
       if (existing) {
@@ -482,7 +484,7 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
       return bLatest - aLatest;
     });
     return sorted;
-  }, [statuses, currentUserId]);
+  }, [statuses, currentUserId, anonymousViewingEnabled]);
 
   const viewerGroup = useMemo(() => {
     if (!viewerUserId) return null;

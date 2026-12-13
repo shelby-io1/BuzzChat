@@ -902,7 +902,7 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
 
                 <ToggleRow
                   label="Allow anonymous viewers"
-                  description="Allow others to view your statuses anonymously. Turn off to block anonymous views without revealing their identity."
+                  description="Allow others to view your statuses anonymously. Turn off to hide your statuses from viewers using Anonymous View."
                   checked={settings?.allow_anonymous_status_views ?? true}
                   onChange={(v) => handleToggle('allow_anonymous_status_views', v)}
                 />

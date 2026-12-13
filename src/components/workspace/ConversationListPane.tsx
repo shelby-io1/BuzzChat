@@ -18,6 +18,7 @@ import {
   MoreVertical,
   Pin,
   PinOff,
+  Plus,
   Search,
   Star,
   Trash2,
@@ -297,17 +298,16 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
         </div>
 
         {viewMode === 'chats' && (
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onNewChat}
-              title="New direct message"
-              aria-label="New direct message"
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
-            >
-              <MessageSquarePlus className="h-4 w-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onNewChat}
+            title="New direct message"
+            aria-label="New direct message"
+            className="inline-flex items-center gap-1 rounded-lg bg-[var(--cf-accent)] px-2.5 py-1.5 text-xs font-semibold text-[var(--cf-accent-ink,#F5F0E5)] hover:bg-[var(--cf-accent-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>New</span>
+          </button>
         )}
 
         {viewMode === 'locked' && (
