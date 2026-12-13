@@ -21,12 +21,14 @@ interface ProfilePaneProps {
   initialSection?: 'profile' | 'settings';
   onSignOutRequest: () => void;
   onOpenShareHandle: () => void;
+  onOpenArchived?: () => void;
 }
 
 export const ProfilePane: React.FC<ProfilePaneProps> = ({
   initialSection = 'profile',
   onSignOutRequest,
   onOpenShareHandle,
+  onOpenArchived,
 }) => {
   const {
     user,
@@ -286,7 +288,12 @@ export const ProfilePane: React.FC<ProfilePaneProps> = ({
 
       {section === 'settings' ? (
         <div className="min-h-0 flex-1 overflow-hidden">
-          <SettingsPane onSignOutRequest={onSignOutRequest} embedded />
+          <SettingsPane
+            onSignOutRequest={onSignOutRequest}
+            onOpenShareHandle={onOpenShareHandle}
+            onOpenArchived={onOpenArchived}
+            embedded
+          />
         </div>
       ) : (
       <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 space-y-5">

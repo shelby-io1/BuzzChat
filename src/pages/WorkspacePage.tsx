@@ -1275,6 +1275,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 initialSection={initialProfileSection}
                 onSignOutRequest={() => setConfirmSignOut(true)}
                 onOpenShareHandle={() => setShareHandleOpen(true)}
+                onOpenArchived={() => handleSelectTab('archived')}
               />
             )}
           </div>

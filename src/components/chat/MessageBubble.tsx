@@ -547,7 +547,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
               {/* Message Text */}
               {message.content && (
-                <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[14.5px] leading-relaxed">
+                <p
+                  style={{ fontSize: 'var(--cf-msg-font-size, 14.5px)' }}
+                  className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed"
+                >
                   {renderMessageWithLinks(message.content, isOwn)}
                 </p>
               )}
