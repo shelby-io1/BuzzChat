@@ -1,12 +1,11 @@
 import React from 'react';
 import {
-  Archive,
-  CircleDot,
   LogOut,
   MessageSquare,
   Phone,
   Search,
   UserCircle2,
+  Zap,
 } from 'lucide-react';
 import { Avatar } from '../ui/Avatar';
 import { BuzzChatMark } from '../ui/BuzzChatLogo';
@@ -37,10 +36,9 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
     badge?: number;
   }> = [
     { id: 'chats', label: 'Chats', mobileLabel: 'Chats', icon: MessageSquare, badge: totalUnread },
+    { id: 'buzz', label: 'Buzz & Status', mobileLabel: 'Buzz', icon: Zap },
     { id: 'calls', label: 'Calls', mobileLabel: 'Calls', icon: Phone },
-    { id: 'status', label: 'Status', mobileLabel: 'Status', icon: CircleDot },
     { id: 'search', label: 'Search', mobileLabel: 'Search', icon: Search },
-    { id: 'archived', label: 'Archived', mobileLabel: 'Archive', icon: Archive },
     { id: 'profile', label: 'Profile & Settings', mobileLabel: 'Profile', icon: UserCircle2 },
   ];
 

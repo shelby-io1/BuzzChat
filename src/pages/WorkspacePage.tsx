@@ -11,7 +11,7 @@ import { messageService } from '../services/messageService';
 import { NavigationRail } from '../components/workspace/NavigationRail';
 import { ConversationListPane } from '../components/workspace/ConversationListPane';
 import { CallsPane } from '../components/workspace/CallsPane';
-import { StatusPane } from '../components/workspace/StatusPane';
+import { BuzzPane } from '../components/workspace/BuzzPane';
 import { SearchPane } from '../components/workspace/SearchPane';
 import { ProfilePane } from '../components/workspace/ProfilePane';
 import { ConversationPanel } from '../components/chat/ConversationPanel';
@@ -28,6 +28,7 @@ import { encodeCallLogMessage, formatCallLogPreview } from '../utils/callHelpers
 import { getConversationDisplay } from '../utils/conversationHelpers';
 import type {
   Attachment,
+  BuzzPost,
   Contact,
   Conversation,
   Message,
@@ -41,11 +42,13 @@ import type {
 interface WorkspacePageProps {
   initialTab?: RailTab;
   initialProfileSection?: 'profile' | 'settings';
+  initialShowArchived?: boolean;
 }
 
 export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   initialTab = 'chats',
   initialProfileSection = 'profile',
+  initialShowArchived = false,
 }) => {
   const { user, profile, settings, signOut } = useAuth();
   const { showToast } = useToast();
@@ -59,6 +62,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const currentUserId = user?.id ?? '';
 
   const [activeTab, setActiveTab] = useState<RailTab>(initialTab);
+  const [showArchived, setShowArchived] = useState<boolean>(initialShowArchived);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loadingConversations, setLoadingConversations] = useState(true);
 
@@ -155,10 +159,14 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     }
   }, []);
 
-  // Sync tab when route changes
+  // Sync tab & archived state when route changes
   useEffect(() => {
     if (initialTab) setActiveTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    setShowArchived(initialShowArchived);
+  }, [initialShowArchived]);
 
   // Network status listener
   useEffect(() => {
@@ -764,12 +772,46 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 
   const handleSelectTab = (tab: RailTab) => {
     setActiveTab(tab);
-    if (tab === 'calls') navigate('/app/calls');
-    else if (tab === 'status') navigate('/app/status');
-    else if (tab === 'search') navigate('/app/search');
-    else if (tab === 'archived') navigate('/app/archived');
-    else if (tab === 'profile') navigate('/app/profile');
-    else navigate('/app');
+    if (tab === 'chats') {
+      setShowArchived(false);
+      navigate('/app');
+    } else if (tab === 'buzz') {
+      navigate('/app/buzz');
+    } else if (tab === 'calls') {
+      navigate('/app/calls');
+    } else if (tab === 'search') {
+      navigate('/app/search');
+    } else if (tab === 'profile') {
+      navigate('/app/profile');
+    } else {
+      navigate('/app');
+    }
+  };
+
+  const handleShareBuzzToConversation = async (
+    conversationId: string,
+    post: BuzzPost
+  ) => {
+    try {
+      const handle = post.author?.username ? `@${post.author.username}` : 'BuzzChat';
+      await messageService.sendMessage({
+        id: crypto.randomUUID(),
+        conversationId,
+        senderId: currentUserId,
+        content: `⚡ Buzz from ${handle}:\n"${post.content}"`,
+        messageType: 'text',
+      });
+      await loadConversations();
+      setActiveTab('chats');
+      setShowArchived(false);
+      navigate(`/app/chat/${conversationId}`);
+      showToast('Buzz shared to chat.', 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to share Buzz.',
+        'error'
+      );
+    }
   };
 
   const handleReplyToStatus = async (
@@ -1190,17 +1232,24 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           />
         </div>
 
-        {/* Left Sidebar Pane (hidden on mobile when a chat is active) */}
+        {/* Left Sidebar Pane (expands full-width on Buzz tab, hidden on mobile when a chat is active) */}
         <aside
-          aria-label="Workspace sidebar"
+          aria-label={activeTab === 'buzz' ? 'Buzz timeline' : 'Workspace sidebar'}
           className={`${
-            activeConversation ? 'hidden md:flex' : 'flex flex-1 md:flex-none'
-          } w-full md:w-80 lg:w-[340px] shrink-0 flex-col md:border-r border-[var(--cf-border)] min-h-0`}
+            activeConversation
+              ? 'hidden md:flex'
+              : 'flex flex-1'
+          } ${
+            activeTab === 'buzz' && !activeConversation
+              ? 'w-full flex-1'
+              : 'w-full md:flex-none md:w-80 lg:w-[340px] shrink-0 md:border-r border-[var(--cf-border)]'
+          } flex-col min-h-0`}
         >
           <div className="min-h-0 flex-1 flex flex-col">
-            {(activeTab === 'chats' || activeTab === 'archived') && (
+            {activeTab === 'chats' && (
               <ConversationListPane
-                mode={activeTab === 'archived' ? 'archived' : 'chats'}
+                showArchived={showArchived}
+                onToggleShowArchived={setShowArchived}
                 conversations={conversations}
                 contactsMap={contactsMap}
                 currentUserId={currentUserId}
@@ -1219,6 +1268,23 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 onToggleArchive={handleToggleArchive}
                 onToggleMute={handleToggleMute}
                 onRequestDeleteConversation={setConversationToDelete}
+              />
+            )}
+
+            {activeTab === 'buzz' && (
+              <BuzzPane
+                currentUserId={currentUserId}
+                currentProfile={profile}
+                isPrivateAccount={settings?.is_private_account ?? false}
+                conversations={conversations}
+                contactsMap={contactsMap}
+                onReplyToStatus={handleReplyToStatus}
+                onShareBuzzToConversation={handleShareBuzzToConversation}
+                onOpenUserSearch={(uname) => {
+                  setActiveTab('search');
+                  navigate(`/app/search?u=${encodeURIComponent(uname)}`);
+                }}
+                onStartDirectChat={handleStartDirectChat}
               />
             )}
 
@@ -1245,14 +1311,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               />
             )}
 
-            {activeTab === 'status' && (
-              <StatusPane
-                currentUserId={currentUserId}
-                currentProfile={profile}
-                onReplyToStatus={handleReplyToStatus}
-              />
-            )}
-
             {activeTab === 'search' && (
               <SearchPane
                 currentUserId={currentUserId}
@@ -1275,7 +1333,11 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 initialSection={initialProfileSection}
                 onSignOutRequest={() => setConfirmSignOut(true)}
                 onOpenShareHandle={() => setShareHandleOpen(true)}
-                onOpenArchived={() => handleSelectTab('archived')}
+                onOpenArchived={() => {
+                  setActiveTab('chats');
+                  setShowArchived(true);
+                  navigate('/app/archived');
+                }}
                 onRefreshConversations={loadConversations}
               />
             )}
@@ -1297,7 +1359,11 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         {/* Center Conversation Panel */}
         <main
           className={`${
-            activeConversation ? 'flex' : 'hidden md:flex'
+            activeConversation
+              ? 'flex'
+              : activeTab === 'buzz'
+                ? 'hidden'
+                : 'hidden md:flex'
           } min-h-0 min-w-0 flex-1 flex-col bg-[var(--cf-canvas)]`}
         >
           {activeConversation ? (

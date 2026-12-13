@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
+  ArrowLeft,
   Bell,
   BellOff,
+  ChevronRight,
   Inbox,
   MessageSquarePlus,
   MoreVertical,
@@ -22,7 +24,8 @@ import { getConversationDisplay } from '../../utils/conversationHelpers';
 import type { Contact, Conversation, Message } from '../../types/chat';
 
 interface ConversationListPaneProps {
-  mode: 'chats' | 'archived';
+  showArchived: boolean;
+  onToggleShowArchived: (show: boolean) => void;
   conversations: Conversation[];
   contactsMap: Map<string, Contact>;
   currentUserId: string;
@@ -44,7 +47,8 @@ interface ConversationListPaneProps {
 }
 
 export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
-  mode,
+  showArchived,
+  onToggleShowArchived,
   conversations,
   contactsMap,
   currentUserId,
@@ -106,9 +110,22 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
     [conversations, currentUserId, contactsMap]
   );
 
+  const archivedStats = useMemo(() => {
+    let count = 0;
+    let unread = 0;
+    for (const conv of conversations) {
+      const display = getConversationDisplay(conv, currentUserId, contactsMap);
+      if (display.myMembership?.is_archived) {
+        count += 1;
+        unread += conv.unread_count;
+      }
+    }
+    return { count, unread };
+  }, [conversations, currentUserId, contactsMap]);
+
   const filteredConversations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const isArchivedMode = mode === 'archived';
+    const isArchivedMode = showArchived;
 
     return conversations
       .filter((conv) => {
@@ -143,16 +160,28 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
           new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime()
         );
       });
-  }, [conversations, mode, currentUserId, contactsMap, filterMode, searchQuery]);
+  }, [conversations, showArchived, currentUserId, contactsMap, filterMode, searchQuery]);
 
   return (
     <div className="flex h-full flex-col bg-[var(--cf-surface)]">
       {/* Header */}
       <div className="flex min-h-[65px] items-center justify-between border-b border-[var(--cf-border)] px-4 py-3.5">
-        <h1 className="font-serif-editorial text-xl font-semibold text-[var(--cf-ink)]">
-          {mode === 'archived' ? 'Archived' : 'Messages'}
-        </h1>
-        {mode === 'chats' && (
+        <div className="flex items-center gap-2">
+          {showArchived && (
+            <button
+              type="button"
+              onClick={() => onToggleShowArchived(false)}
+              aria-label="Back to messages"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+          )}
+          <h1 className="font-serif-editorial text-xl font-semibold text-[var(--cf-ink)]">
+            {showArchived ? 'Archived' : 'Messages'}
+          </h1>
+        </div>
+        {!showArchived && (
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -200,7 +229,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
           )}
         </div>
 
-        {mode === 'chats' && (
+        {!showArchived && (
           <div className="flex items-center gap-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-1">
             <button
               type="button"
@@ -270,6 +299,36 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
         )}
       </div>
 
+      {/* Always-visible Archived Button at top of Chats */}
+      {!showArchived && !searchQuery.trim() && (
+        <button
+          type="button"
+          onClick={() => onToggleShowArchived(true)}
+          className="flex w-full shrink-0 items-center justify-between gap-3 border-b border-[var(--cf-border)] px-4 py-2.5 text-left transition-colors hover:bg-[var(--cf-surface-hover)]"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--cf-canvas)] text-[var(--cf-accent)]">
+              <Archive className="h-4 w-4" />
+            </span>
+            <span className="text-sm font-medium text-[var(--cf-ink)]">
+              Archived
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {archivedStats.unread > 0 ? (
+              <span className="tabular-nums flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--cf-accent)] px-1.5 text-[11px] font-semibold text-[var(--cf-accent-ink)]">
+                {archivedStats.unread}
+              </span>
+            ) : (
+              <span className="tabular-nums text-xs text-[var(--cf-muted)]">
+                {archivedStats.count}
+              </span>
+            )}
+            <ChevronRight className="h-4 w-4 text-[var(--cf-muted)]" />
+          </div>
+        </button>
+      )}
+
       {/* Conversation List */}
       <div className="flex-1 overflow-y-auto">
         {loading ? (
@@ -290,14 +349,14 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
         ) : filteredConversations.length === 0 && !searchQuery.trim() ? (
           <EmptyState
             icon={
-              mode === 'archived'
+              showArchived
                 ? Archive
                 : filterMode === 'requests'
                   ? Inbox
                   : MessageSquarePlus
             }
             title={
-              mode === 'archived'
+              showArchived
                 ? 'No archived threads'
                 : filterMode === 'requests'
                   ? 'No message requests'
@@ -306,7 +365,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                     : 'No conversations yet'
             }
             description={
-              mode === 'archived'
+              showArchived
                 ? 'Archived conversations appear here while staying out of your main inbox.'
                 : filterMode === 'requests'
                   ? 'When someone new wants to message you, their request will appear here until you accept.'

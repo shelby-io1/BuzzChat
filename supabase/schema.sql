@@ -203,6 +203,42 @@ create table if not exists public.status_views (
 
 create index if not exists idx_status_views_status on public.status_views (status_id);
 
+-- 13. BUZZ POSTS (X-style short text feed, replies & reposts)
+create table if not exists public.buzz_posts (
+  id uuid primary key default gen_random_uuid(),
+  author_id uuid not null references public.profiles(id) on delete cascade,
+  parent_id uuid references public.buzz_posts(id) on delete cascade,
+  repost_of_id uuid references public.buzz_posts(id) on delete cascade,
+  content text not null default '',
+  created_at timestamptz not null default now(),
+  constraint buzz_content_length check (char_length(content) <= 280),
+  constraint buzz_content_or_repost check (
+    char_length(trim(content)) > 0 or repost_of_id is not null
+  )
+);
+
+create index if not exists idx_buzz_posts_feed
+  on public.buzz_posts (created_at desc)
+  where parent_id is null;
+create index if not exists idx_buzz_posts_parent
+  on public.buzz_posts (parent_id, created_at asc)
+  where parent_id is not null;
+create index if not exists idx_buzz_posts_author
+  on public.buzz_posts (author_id, created_at desc);
+create unique index if not exists idx_buzz_unique_repost
+  on public.buzz_posts (author_id, repost_of_id)
+  where repost_of_id is not null and content = '';
+
+-- 14. BUZZ LIKES
+create table if not exists public.buzz_likes (
+  post_id uuid not null references public.buzz_posts(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (post_id, user_id)
+);
+
+create index if not exists idx_buzz_likes_post on public.buzz_likes (post_id);
+
 -- Ensure Realtime DELETE events include conversation_id for filtered listeners
 alter table public.messages replica identity full;
 
@@ -250,6 +286,27 @@ as $$
     (select s.is_private_account from public.user_settings s where s.user_id = p_user_id),
     false
   );
+$$;
+
+create or replace function public.can_view_user_content(p_author_id uuid, p_viewer_id uuid)
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select
+    p_author_id = p_viewer_id
+    or not public.is_account_private(p_author_id)
+    or exists (
+      select 1
+      from public.conversation_members m1
+      join public.conversation_members m2 on m2.conversation_id = m1.conversation_id
+      join public.conversations c on c.id = m1.conversation_id
+      where m1.user_id = p_viewer_id
+        and m2.user_id = p_author_id
+        and c.request_status = 'accepted'
+    );
 $$;
 
 create or replace function public.sync_account_privacy_from_settings()
@@ -717,6 +774,8 @@ alter table public.attachments enable row level security;
 alter table public.message_deletions enable row level security;
 alter table public.user_statuses enable row level security;
 alter table public.status_views enable row level security;
+alter table public.buzz_posts enable row level security;
+alter table public.buzz_likes enable row level security;
 
 -- PROFILES POLICIES
 drop policy if exists "profiles_select_authenticated" on public.profiles;
@@ -986,6 +1045,50 @@ create policy "status_views_insert_own"
   on public.status_views for insert
   to authenticated
   with check (viewer_id = auth.uid());
+
+-- BUZZ POSTS POLICIES (Public accounts visible to everyone; Private accounts only to accepted connections)
+drop policy if exists "buzz_posts_select_visible" on public.buzz_posts;
+create policy "buzz_posts_select_visible"
+  on public.buzz_posts for select
+  to authenticated
+  using (public.can_view_user_content(author_id, auth.uid()));
+
+drop policy if exists "buzz_posts_insert_own" on public.buzz_posts;
+create policy "buzz_posts_insert_own"
+  on public.buzz_posts for insert
+  to authenticated
+  with check (author_id = auth.uid());
+
+drop policy if exists "buzz_posts_delete_own" on public.buzz_posts;
+create policy "buzz_posts_delete_own"
+  on public.buzz_posts for delete
+  to authenticated
+  using (author_id = auth.uid());
+
+-- BUZZ LIKES POLICIES
+drop policy if exists "buzz_likes_select_visible" on public.buzz_likes;
+create policy "buzz_likes_select_visible"
+  on public.buzz_likes for select
+  to authenticated
+  using (
+    exists (
+      select 1 from public.buzz_posts p
+      where p.id = post_id
+        and public.can_view_user_content(p.author_id, auth.uid())
+    )
+  );
+
+drop policy if exists "buzz_likes_insert_own" on public.buzz_likes;
+create policy "buzz_likes_insert_own"
+  on public.buzz_likes for insert
+  to authenticated
+  with check (user_id = auth.uid());
+
+drop policy if exists "buzz_likes_delete_own" on public.buzz_likes;
+create policy "buzz_likes_delete_own"
+  on public.buzz_likes for delete
+  to authenticated
+  using (user_id = auth.uid());
 
 -- MESSAGE RECEIPTS POLICIES
 drop policy if exists "receipts_select_member" on public.message_receipts;
@@ -1308,6 +1411,7 @@ grant usage, select on all sequences in schema public to authenticated, service_
 grant execute on function public.is_conversation_member(uuid, uuid) to authenticated;
 grant execute on function public.is_conversation_admin(uuid, uuid) to authenticated;
 grant execute on function public.is_account_private(uuid) to authenticated;
+grant execute on function public.can_view_user_content(uuid, uuid) to authenticated;
 grant execute on function public.create_direct_conversation(uuid) to authenticated;
 grant execute on function public.create_group_conversation(text, text, uuid[]) to authenticated;
 grant execute on function public.can_send_message_in_conversation(uuid, uuid, text) to authenticated;

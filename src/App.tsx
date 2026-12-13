@@ -49,12 +49,16 @@ export default function App() {
                     }
                   />
                   <Route
-                    path="/app/status"
+                    path="/app/buzz"
                     element={
                       <ProtectedRoute>
-                        <WorkspacePage initialTab="status" />
+                        <WorkspacePage initialTab="buzz" />
                       </ProtectedRoute>
                     }
+                  />
+                  <Route
+                    path="/app/status"
+                    element={<Navigate to="/app/buzz" replace />}
                   />
                   <Route
                     path="/app/search"
@@ -68,7 +72,7 @@ export default function App() {
                     path="/app/archived"
                     element={
                       <ProtectedRoute>
-                        <WorkspacePage initialTab="archived" />
+                        <WorkspacePage initialTab="chats" initialShowArchived />
                       </ProtectedRoute>
                     }
                   />

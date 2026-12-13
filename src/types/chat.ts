@@ -156,4 +156,25 @@ export interface UserStatus {
   views?: StatusView[];
 }
 
-export type RailTab = 'chats' | 'calls' | 'status' | 'search' | 'archived' | 'profile';
+export interface BuzzLike {
+  post_id: string;
+  user_id: string;
+  created_at: string;
+}
+
+export interface BuzzPost {
+  id: string;
+  author_id: string;
+  parent_id: string | null;
+  repost_of_id: string | null;
+  content: string;
+  created_at: string;
+  author?: Profile;
+  likes?: BuzzLike[];
+  repost_of?: BuzzPost | null;
+  reply_count?: number;
+  repost_count?: number;
+  my_repost_id?: string | null;
+}
+
+export type RailTab = 'chats' | 'buzz' | 'calls' | 'search' | 'profile';
