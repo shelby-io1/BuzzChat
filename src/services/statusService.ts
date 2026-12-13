@@ -184,18 +184,11 @@ export const statusService = {
     return { ...(data as UserStatus), views: [] };
   },
 
-  async markStatusViewed(
-    statusId: string,
-    viewerId: string,
-    options?: { forceNormal?: boolean; wantsAnonymous?: boolean }
-  ): Promise<RecordStatusViewResult> {
+  async markStatusViewed(statusId: string): Promise<RecordStatusViewResult> {
     const supabase = getSupabaseClient();
-    const forceNormal = Boolean(options?.forceNormal);
-    const wantsAnonymous = Boolean(options?.wantsAnonymous) && !forceNormal;
 
     const { data, error } = await supabase.rpc('record_status_view', {
       p_status_id: statusId,
-      p_force_normal: forceNormal,
     });
 
     if (!error && data && typeof data === 'object') {
@@ -213,22 +206,6 @@ export const statusService = {
         return { outcome: 'forbidden' };
       }
       return { outcome: 'recorded' };
-    }
-
-    // Fallback only if RPC is not deployed yet AND user is NOT requesting anonymous mode
-    // (Never fall back to a normal insert when user wanted anonymous viewing!)
-    const code = (error as { code?: string } | null)?.code;
-    if ((code === 'PGRST202' || code === '42883') && !wantsAnonymous) {
-      const { error: insertErr } = await supabase.from('status_views').insert({
-        status_id: statusId,
-        viewer_id: viewerId,
-        viewed_at: new Date().toISOString(),
-      });
-      if (insertErr && insertErr.code !== '23505') {
-        console.error('Failed to record status view:', insertErr);
-        return { outcome: 'error' };
-      }
-      return { outcome: 'recorded', isAnonymous: false };
     }
 
     if (error) {

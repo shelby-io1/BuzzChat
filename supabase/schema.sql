@@ -1211,26 +1211,12 @@ create policy "status_views_select_owner_or_self"
   to authenticated
   using (viewer_id = auth.uid());
 
+-- Direct inserts/updates/deletes on status_views are forbidden for clients.
+-- All view records MUST be created through the SECURITY DEFINER RPC record_status_view()
+-- so the database enforces anonymous preferences, owner permissions, snapshots, and viewed_at.
 drop policy if exists "status_views_insert_own" on public.status_views;
-create policy "status_views_insert_own"
-  on public.status_views for insert
-  to authenticated
-  with check (
-    viewer_id = auth.uid()
-    and (
-      is_anonymous = false
-      or exists (
-        select 1
-        from public.user_statuses s
-        left join public.user_settings os on os.user_id = s.user_id
-        where s.id = status_id
-          and coalesce(os.allow_anonymous_status_views, true) = true
-      )
-    )
-  );
-
--- Historical view records are immutable so identity snapshots never change retroactively
 drop policy if exists "status_views_update_own" on public.status_views;
+drop policy if exists "status_views_delete_own" on public.status_views;
 
 -- ANONYMOUS STATUS VIEWING RPCS
 create or replace function public.get_status_anonymous_permissions(p_author_ids uuid[])
@@ -1292,9 +1278,9 @@ as $$
   order by sv.viewed_at desc;
 $$;
 
+drop function if exists public.record_status_view(uuid, boolean);
 create or replace function public.record_status_view(
-  p_status_id uuid,
-  p_force_normal boolean default false
+  p_status_id uuid
 )
 returns jsonb
 language plpgsql
@@ -1368,7 +1354,7 @@ begin
   from public.user_settings
   where user_id = v_caller;
 
-  v_use_anon := coalesce(v_viewer_wants_anon, false) and not coalesce(p_force_normal, false);
+  v_use_anon := coalesce(v_viewer_wants_anon, false);
 
   -- Owner disallowed anonymous viewing: block without revealing viewer identity
   if v_use_anon and not coalesce(v_owner_allows_anon, true) then
@@ -2401,6 +2387,8 @@ do $$ begin alter publication supabase_realtime add table public.community_membe
 -- TABLE, SCHEMA, SEQUENCE & FUNCTION GRANTS (RLS enforces row-level access)
 grant usage on schema public to anon, authenticated, service_role;
 grant select, insert, update, delete on all tables in schema public to authenticated;
+-- Enforce RPC-only writes on status_views (no direct client insert/update/delete)
+revoke insert, update, delete on table public.status_views from authenticated, anon;
 grant all on all tables in schema public to service_role;
 grant usage, select on all sequences in schema public to authenticated, service_role;
 
@@ -2411,7 +2399,7 @@ grant execute on function public.update_my_anonymous_identity(uuid, text, text) 
 grant execute on function public.create_community(text, text, uuid[], uuid[]) to authenticated;
 grant execute on function public.get_status_anonymous_permissions(uuid[]) to authenticated;
 grant execute on function public.get_my_status_views(uuid[]) to authenticated;
-grant execute on function public.record_status_view(uuid, boolean) to authenticated;
+grant execute on function public.record_status_view(uuid) to authenticated;
 
 grant execute on function public.is_conversation_member(uuid, uuid) to authenticated;
 grant execute on function public.is_conversation_admin(uuid, uuid) to authenticated;

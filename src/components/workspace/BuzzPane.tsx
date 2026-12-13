@@ -563,14 +563,8 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
   };
 
   const handleStatusViewed = useCallback(
-    async (
-      statusId: string,
-      options?: { forceNormal?: boolean }
-    ): Promise<RecordStatusViewResult> => {
-      const result = await statusService.markStatusViewed(statusId, currentUserId, {
-        forceNormal: options?.forceNormal,
-        wantsAnonymous: anonymousViewingEnabled && !options?.forceNormal,
-      });
+    async (statusId: string): Promise<RecordStatusViewResult> => {
+      const result = await statusService.markStatusViewed(statusId);
 
       if (result.outcome === 'recorded' || result.outcome === 'already_viewed') {
         setStatuses((prev) =>
@@ -596,8 +590,22 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
 
       return result;
     },
-    [currentUserId, anonymousViewingEnabled]
+    [currentUserId]
   );
+
+  const handleDisableAnonymousViewing = useCallback(async () => {
+    try {
+      await updateUserSettings({ anonymous_status_viewing: false });
+      void loadStatuses();
+      showToast('Anonymous status viewing OFF (normal profile mode).', 'info');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to update anonymous viewing.',
+        'error'
+      );
+      throw err;
+    }
+  }, [updateUserSettings, loadStatuses, showToast]);
 
   const handleDeleteStatus = async (statusId: string) => {
     try {
@@ -2241,6 +2249,7 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
         secretIdentity={secretIdentity}
         onClose={() => setViewerUserId(null)}
         onViewed={handleStatusViewed}
+        onDisableAnonymousViewing={handleDisableAnonymousViewing}
         onRefreshViews={loadStatuses}
         onDelete={handleDeleteStatus}
         onReplyToStatus={onReplyToStatus}

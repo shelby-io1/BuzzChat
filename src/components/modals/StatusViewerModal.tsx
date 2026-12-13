@@ -28,10 +28,8 @@ interface StatusViewerModalProps {
     color: string;
   };
   onClose: () => void;
-  onViewed: (
-    statusId: string,
-    options?: { forceNormal?: boolean }
-  ) => Promise<RecordStatusViewResult> | void;
+  onViewed: (statusId: string) => Promise<RecordStatusViewResult> | void;
+  onDisableAnonymousViewing?: () => Promise<void> | void;
   onRefreshViews?: () => Promise<void> | void;
   onDelete: (statusId: string) => Promise<void>;
   onReplyToStatus: (authorId: string, status: UserStatus, replyText: string) => Promise<void>;
@@ -48,6 +46,7 @@ export const StatusViewerModal: React.FC<StatusViewerModalProps> = ({
   secretIdentity = { name: 'Silent Fox', emoji: '🦊', color: '#6366F1' },
   onClose,
   onViewed,
+  onDisableAnonymousViewing,
   onRefreshViews,
   onDelete,
   onReplyToStatus,
@@ -60,7 +59,7 @@ export const StatusViewerModal: React.FC<StatusViewerModalProps> = ({
   const [pendingRevealReply, setPendingRevealReply] = useState(false);
   const [sendingReply, setSendingReply] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [normalOverrideIds, setNormalOverrideIds] = useState<Set<string>>(() => new Set());
+  const [disablingAnonymous, setDisablingAnonymous] = useState(false);
   const [blockedByOwnerIds, setBlockedByOwnerIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
@@ -70,45 +69,53 @@ export const StatusViewerModal: React.FC<StatusViewerModalProps> = ({
       setShowViewers(false);
       setReplyText('');
       setPendingRevealReply(false);
-      setNormalOverrideIds(new Set());
+      setDisablingAnonymous(false);
       setBlockedByOwnerIds(new Set());
     }
   }, [open, author?.id]);
 
+  useEffect(() => {
+    if (!anonymousViewingEnabled) {
+      setBlockedByOwnerIds(new Set());
+    }
+  }, [anonymousViewingEnabled]);
+
   const current = statuses[index] ?? null;
   const isOwn = Boolean(current && current.user_id === currentUserId);
-  const hasNormalOverride = Boolean(current && normalOverrideIds.has(current.id));
   const isBlockedAnonymous = Boolean(
     current &&
       !isOwn &&
       anonymousViewingEnabled &&
-      !hasNormalOverride &&
       (current.allow_anonymous_views === false || blockedByOwnerIds.has(current.id))
   );
   const isViewingCurrentAnonymously = Boolean(
-    current && !isOwn && anonymousViewingEnabled && !hasNormalOverride && !isBlockedAnonymous
+    current && !isOwn && anonymousViewingEnabled && !isBlockedAnonymous
   );
+
+  // Refresh owner viewer list whenever the owner opens their own status
+  useEffect(() => {
+    if (!open || !isOwn) return;
+    void onRefreshViews?.();
+  }, [open, isOwn, onRefreshViews]);
 
   // Mark status as viewed when displayed (ONLY when allowed!)
   useEffect(() => {
     if (!open || !current || isOwn || isBlockedAnonymous) return;
     let active = true;
-    Promise.resolve(onViewed(current.id, { forceNormal: hasNormalOverride })).then(
-      (res) => {
-        if (!active || !res) return;
-        if (res.outcome === 'blocked_anonymous_disallowed') {
-          setBlockedByOwnerIds((prev) => {
-            const next = new Set(prev);
-            next.add(current.id);
-            return next;
-          });
-        }
+    Promise.resolve(onViewed(current.id)).then((res) => {
+      if (!active || !res) return;
+      if (res.outcome === 'blocked_anonymous_disallowed') {
+        setBlockedByOwnerIds((prev) => {
+          const next = new Set(prev);
+          next.add(current.id);
+          return next;
+        });
       }
-    );
+    });
     return () => {
       active = false;
     };
-  }, [open, current?.id, isOwn, isBlockedAnonymous, hasNormalOverride, onViewed]);
+  }, [open, current?.id, isOwn, isBlockedAnonymous, anonymousViewingEnabled, onViewed]);
 
   // Auto-advance timer
   useEffect(() => {
@@ -215,17 +222,17 @@ export const StatusViewerModal: React.FC<StatusViewerModalProps> = ({
     void executeSendReply();
   };
 
-  const handleSwitchToNormalForCurrent = () => {
-    setBlockedByOwnerIds((prev) => {
-      const next = new Set(prev);
-      next.delete(current.id);
-      return next;
-    });
-    setNormalOverrideIds((prev) => {
-      const next = new Set(prev);
-      next.add(current.id);
-      return next;
-    });
+  const handleDisableGlobalAnonymousViewing = async () => {
+    if (!onDisableAnonymousViewing || disablingAnonymous) return;
+    setDisablingAnonymous(true);
+    try {
+      await onDisableAnonymousViewing();
+      setBlockedByOwnerIds(new Set());
+    } catch {
+      // Error toast is already displayed by the caller; keep the blocked gate visible
+    } finally {
+      setDisablingAnonymous(false);
+    }
   };
 
   // Owner viewer list: includes ALL anonymous views (viewer_id is null) & normal views (excluding self)
@@ -347,17 +354,25 @@ export const StatusViewerModal: React.FC<StatusViewerModalProps> = ({
                 </p>
                 <p className="text-[11px] leading-relaxed text-[#A7C496]">
                   Your real identity has not been revealed and no view was recorded.
+                  Turn off your global Anonymous Viewing toggle to view normally.
                 </p>
               </div>
               <div className="flex flex-col gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={handleSwitchToNormalForCurrent}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--cf-accent)] px-4 py-2.5 text-xs font-semibold text-[var(--cf-accent-ink,#F5F0E5)] hover:opacity-90 transition-opacity"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  <span>View Normally (Show My Identity)</span>
-                </button>
+                {onDisableAnonymousViewing && (
+                  <button
+                    type="button"
+                    disabled={disablingAnonymous}
+                    onClick={() => void handleDisableGlobalAnonymousViewing()}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--cf-accent)] px-4 py-2.5 text-xs font-semibold text-[var(--cf-accent-ink,#F5F0E5)] hover:opacity-90 transition-opacity disabled:opacity-50"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    <span>
+                      {disablingAnonymous
+                        ? 'Switching off Anonymous Viewing...'
+                        : 'Turn Off Anonymous Viewing & View Normally'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onClose}

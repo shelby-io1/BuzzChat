@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, CircleDot, Image as ImageIcon, Pencil, Plus, Send, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { statusService } from '../../services/statusService';
+import { useAuth } from '../../contexts/AuthContext';
+import { statusService, type RecordStatusViewResult } from '../../services/statusService';
 import { Avatar } from '../ui/Avatar';
 import { StatusViewerModal } from '../modals/StatusViewerModal';
 import { useToast } from '../../contexts/ToastContext';
+import { parseAnonymousAvatar } from '../../utils/anonymousHelpers';
 import { formatConversationDate } from '../../utils/formatters';
 import type { Profile, UserStatus } from '../../types/chat';
 
@@ -29,7 +31,15 @@ export const StatusPane: React.FC<StatusPaneProps> = ({
   onReplyToStatus,
 }) => {
   const { showToast } = useToast();
+  const { settings, updateUserSettings } = useAuth();
   const imageInputRef = useRef<HTMLInputElement>(null);
+
+  const anonymousViewingEnabled = Boolean(settings?.anonymous_status_viewing);
+  const secretIdentity = useMemo(() => {
+    const name = settings?.anonymous_status_name?.trim() || 'Silent Fox';
+    const parsed = parseAnonymousAvatar(settings?.anonymous_status_avatar, name);
+    return { name, emoji: parsed.emoji, color: parsed.color };
+  }, [settings?.anonymous_status_name, settings?.anonymous_status_avatar]);
 
   const [statuses, setStatuses] = useState<UserStatus[]>([]);
   const [loading, setLoading] = useState(true);
@@ -48,7 +58,7 @@ export const StatusPane: React.FC<StatusPaneProps> = ({
 
   const loadStatuses = useCallback(async () => {
     try {
-      const res = await statusService.listActiveStatuses();
+      const res = await statusService.listActiveStatuses(currentUserId);
       setStatuses(res.statuses);
       setMissingTable(res.missingTable);
     } catch (err) {
@@ -56,7 +66,7 @@ export const StatusPane: React.FC<StatusPaneProps> = ({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
     void loadStatuses();
@@ -70,6 +80,13 @@ export const StatusPane: React.FC<StatusPaneProps> = ({
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'user_statuses' },
+        () => {
+          void loadStatuses();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'status_views' },
         () => {
           void loadStatuses();
         }
@@ -178,8 +195,10 @@ export const StatusPane: React.FC<StatusPaneProps> = ({
   };
 
   const handleViewed = useCallback(
-    (statusId: string) => {
-      void statusService.markStatusViewed(statusId, currentUserId).then(() => {
+    async (statusId: string): Promise<RecordStatusViewResult> => {
+      const result = await statusService.markStatusViewed(statusId);
+
+      if (result.outcome === 'recorded' || result.outcome === 'already_viewed') {
         setStatuses((prev) =>
           prev.map((s) => {
             if (s.id !== statusId) return s;
@@ -193,15 +212,32 @@ export const StatusPane: React.FC<StatusPaneProps> = ({
                   status_id: statusId,
                   viewer_id: currentUserId,
                   viewed_at: new Date().toISOString(),
+                  is_anonymous: Boolean(result.isAnonymous),
                 },
               ],
             };
           })
         );
-      });
+      }
+
+      return result;
     },
     [currentUserId]
   );
+
+  const handleDisableAnonymousViewing = useCallback(async () => {
+    try {
+      await updateUserSettings({ anonymous_status_viewing: false });
+      void loadStatuses();
+      showToast('Anonymous status viewing OFF (normal profile mode).', 'info');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to update anonymous viewing.',
+        'error'
+      );
+      throw err;
+    }
+  }, [updateUserSettings, loadStatuses, showToast]);
 
   const handleDeleteStatus = async (statusId: string) => {
     try {
@@ -546,8 +582,12 @@ export const StatusPane: React.FC<StatusPaneProps> = ({
         statuses={viewerGroup?.items ?? []}
         author={viewerGroup?.author ?? null}
         currentUserId={currentUserId}
+        anonymousViewingEnabled={anonymousViewingEnabled}
+        secretIdentity={secretIdentity}
         onClose={() => setViewerUserId(null)}
         onViewed={handleViewed}
+        onDisableAnonymousViewing={handleDisableAnonymousViewing}
+        onRefreshViews={loadStatuses}
         onDelete={handleDeleteStatus}
         onReplyToStatus={onReplyToStatus}
       />
