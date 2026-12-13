@@ -6,10 +6,11 @@ export const messageService = {
   async listMessages(
     conversationId: string,
     currentUserId?: string,
-    limit = 100
+    limit = 100,
+    clearedAt?: string | null
   ): Promise<Message[]> {
     const supabase = getSupabaseClient();
-    const { data, error } = await supabase
+    let query = supabase
       .from('messages')
       .select(
         `
@@ -20,7 +21,13 @@ export const messageService = {
         reactions:message_reactions(*)
       `
       )
-      .eq('conversation_id', conversationId)
+      .eq('conversation_id', conversationId);
+
+    if (clearedAt) {
+      query = query.gt('created_at', clearedAt);
+    }
+
+    const { data, error } = await query
       .order('created_at', { ascending: false })
       .limit(limit);
 
@@ -323,13 +330,21 @@ export const messageService = {
     if (error) throw error;
   },
 
-  async listConversationAttachments(conversationId: string): Promise<Attachment[]> {
+  async listConversationAttachments(
+    conversationId: string,
+    clearedAt?: string | null
+  ): Promise<Attachment[]> {
     const supabase = getSupabaseClient();
-    const { data, error } = await supabase
+    let query = supabase
       .from('attachments')
       .select('*')
-      .eq('conversation_id', conversationId)
-      .order('created_at', { ascending: false });
+      .eq('conversation_id', conversationId);
+
+    if (clearedAt) {
+      query = query.gt('created_at', clearedAt);
+    }
+
+    const { data, error } = await query.order('created_at', { ascending: false });
 
     if (error) throw error;
     const rows = (data ?? []) as Attachment[];

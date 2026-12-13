@@ -6,11 +6,15 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { authService } from '../services/authService';
+import { chatControlService } from '../services/chatControlService';
 import { contactService } from '../services/contactService';
 import { conversationService } from '../services/conversationService';
 import { messageService } from '../services/messageService';
 import { NavigationRail } from '../components/workspace/NavigationRail';
-import { ConversationListPane } from '../components/workspace/ConversationListPane';
+import {
+  ConversationListPane,
+  type ChatListViewMode,
+} from '../components/workspace/ConversationListPane';
 import { CallsPane } from '../components/workspace/CallsPane';
 import { BuzzPane } from '../components/workspace/BuzzPane';
 import { SearchPane } from '../components/workspace/SearchPane';
@@ -18,6 +22,8 @@ import { ProfilePane } from '../components/workspace/ProfilePane';
 import { ConversationPanel } from '../components/chat/ConversationPanel';
 import { InfoDrawer } from '../components/chat/InfoDrawer';
 import { CallModal } from '../components/modals/CallModal';
+import { ChatListsModal } from '../components/modals/ChatListsModal';
+import { ChatLockPinModal } from '../components/modals/ChatLockPinModal';
 import { MediaLightbox } from '../components/modals/MediaLightbox';
 import { NewChatModal } from '../components/modals/NewChatModal';
 import { NewGroupModal } from '../components/modals/NewGroupModal';
@@ -30,6 +36,7 @@ import { getConversationDisplay } from '../utils/conversationHelpers';
 import type {
   Attachment,
   BuzzPost,
+  ChatList,
   Contact,
   Conversation,
   Message,
@@ -37,6 +44,7 @@ import type {
   MessageReceipt,
   Profile,
   RailTab,
+  UserBlock,
   UserStatus,
 } from '../types/chat';
 
@@ -51,7 +59,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   initialProfileSection = 'profile',
   initialShowArchived = false,
 }) => {
-  const { user, profile, settings, signOut } = useAuth();
+  const { user, profile, settings, updateUserSettings, signOut } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -63,7 +71,22 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const currentUserId = user?.id ?? '';
 
   const [activeTab, setActiveTab] = useState<RailTab>(initialTab);
-  const [showArchived, setShowArchived] = useState<boolean>(initialShowArchived);
+  const [chatViewMode, setChatViewMode] = useState<ChatListViewMode>(
+    initialShowArchived ? 'archived' : 'chats'
+  );
+  const [lockedUnlocked, setLockedUnlocked] = useState(false);
+  const [pinModalState, setPinModalState] = useState<{
+    mode: 'setup' | 'unlock';
+    pendingLockConvId?: string;
+    subtitle?: string;
+  } | null>(null);
+  const [chatLists, setChatLists] = useState<ChatList[]>([]);
+  const [blockedUsers, setBlockedUsers] = useState<UserBlock[]>([]);
+  const [conversationForList, setConversationForList] =
+    useState<Conversation | null>(null);
+  const [conversationToClear, setConversationToClear] =
+    useState<Conversation | null>(null);
+  const [clearingChat, setClearingChat] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loadingConversations, setLoadingConversations] = useState(true);
 
@@ -115,11 +138,17 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     return map;
   }, [contacts]);
 
+  const blockedUserIds = useMemo(() => {
+    const set = new Set<string>();
+    blockedUsers.forEach((b) => set.add(b.blocked_id));
+    return set;
+  }, [blockedUsers]);
+
   const totalUnread = useMemo(
     () =>
       conversations.reduce((acc, c) => {
-        const archived = c.members.find((m) => m.user_id === currentUserId)?.is_archived;
-        if (archived) return acc;
+        const myMem = c.members.find((m) => m.user_id === currentUserId);
+        if (myMem?.is_archived || myMem?.is_locked) return acc;
         if (c.type === 'direct' && c.request_status === 'pending' && c.requested_by !== currentUserId) {
           return acc + 1;
         }
@@ -133,6 +162,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const typingTimeoutsRef = useRef<Map<string, number>>(new Map());
   const conversationsRef = useRef<Conversation[]>(conversations);
   conversationsRef.current = conversations;
+  const blockedUserIdsRef = useRef<Set<string>>(blockedUserIds);
+  blockedUserIdsRef.current = blockedUserIds;
   const threadLoadSeqRef = useRef<number>(0);
 
   const playNotificationChime = useCallback(() => {
@@ -166,7 +197,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   }, [initialTab]);
 
   useEffect(() => {
-    setShowArchived(initialShowArchived);
+    setChatViewMode(initialShowArchived ? 'archived' : 'chats');
   }, [initialShowArchived]);
 
   // Network status listener
@@ -290,10 +321,25 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     }
   }, [currentUserId, showToast]);
 
+  const loadChatControls = useCallback(async () => {
+    if (!currentUserId) return;
+    try {
+      const [lists, blocks] = await Promise.all([
+        chatControlService.listChatLists(currentUserId),
+        chatControlService.listBlockedUsers(currentUserId),
+      ]);
+      setChatLists(lists);
+      setBlockedUsers(blocks);
+    } catch (err) {
+      console.error('Failed to load chat lists/blocks:', err);
+    }
+  }, [currentUserId]);
+
   useEffect(() => {
     void loadConversations();
     void loadContacts();
-  }, [loadConversations, loadContacts]);
+    void loadChatControls();
+  }, [loadConversations, loadContacts, loadChatControls]);
 
   // Mark all undelivered incoming messages as delivered when online
   useEffect(() => {
@@ -487,10 +533,11 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               void messageService.markMessageDelivered(newMsg.id, currentUserId);
             }
 
-            const isMuted =
-              conv?.members.find((m) => m.user_id === currentUserId)?.is_muted ?? false;
+            const myMem = conv?.members.find((m) => m.user_id === currentUserId);
+            const isMuted = myMem?.is_muted ?? false;
+            const isLocked = myMem?.is_locked ?? false;
 
-            if (!isMuted) {
+            if (!isMuted && !blockedUserIdsRef.current.has(newMsg.sender_id)) {
               if (settings?.sound_enabled ?? true) {
                 playNotificationChime();
               }
@@ -501,10 +548,11 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 document.hidden
               ) {
                 new Notification('New BuzzChat message', {
-                  body:
-                    formatCallLogPreview(newMsg.content) ||
-                    newMsg.content ||
-                    'Sent an attachment',
+                  body: isLocked
+                    ? 'New message in a locked chat'
+                    : formatCallLogPreview(newMsg.content) ||
+                      newMsg.content ||
+                      'Sent an attachment',
                 });
               }
             }
@@ -542,9 +590,16 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     setUnreadDividerInfo(null);
     setMessages([]);
     try {
+      const preConv = conversationsRef.current.find(
+        (c) => c.id === activeConversationId
+      );
+      const clearedAt =
+        preConv?.members.find((m) => m.user_id === currentUserId)?.cleared_at ??
+        null;
+
       const [msgs, atts] = await Promise.all([
-        messageService.listMessages(activeConversationId, currentUserId),
-        messageService.listConversationAttachments(activeConversationId),
+        messageService.listMessages(activeConversationId, currentUserId, 100, clearedAt),
+        messageService.listConversationAttachments(activeConversationId, clearedAt),
       ]);
       if (threadLoadSeqRef.current !== seq) return;
 
@@ -888,8 +943,11 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 
   const handleSelectTab = (tab: RailTab) => {
     setActiveTab(tab);
+    if (tab !== 'chats') {
+      setLockedUnlocked(false);
+    }
     if (tab === 'chats') {
-      setShowArchived(false);
+      setChatViewMode('chats');
       navigate('/app');
     } else if (tab === 'buzz') {
       navigate('/app/buzz');
@@ -919,7 +977,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       });
       await loadConversations();
       setActiveTab('chats');
-      setShowArchived(false);
+      setChatViewMode('chats');
       navigate(`/app/chat/${conversationId}`);
       showToast('Buzz shared to chat.', 'success');
     } catch (err: unknown) {
@@ -1229,6 +1287,189 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     }
   };
 
+  const handleToggleFavorite = async (conversationId: string, current: boolean) => {
+    try {
+      await conversationService.updateMemberPreferences(conversationId, currentUserId, {
+        is_favorite: !current,
+      });
+      await loadConversations();
+      showToast(
+        !current ? 'Added to Favourites.' : 'Removed from Favourites.',
+        'info'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Could not update Favourites. Run the latest SQL migration in Supabase.',
+        'error'
+      );
+    }
+  };
+
+  const applyLockChange = async (conversationId: string, nextLocked: boolean) => {
+    try {
+      await conversationService.updateMemberPreferences(conversationId, currentUserId, {
+        is_locked: nextLocked,
+        ...(nextLocked ? { is_archived: false } : {}),
+      });
+      if (nextLocked && activeConversationId === conversationId && chatViewMode !== 'locked') {
+        navigate('/app', { replace: true });
+      }
+      await loadConversations();
+      showToast(
+        nextLocked ? 'Chat moved to Locked chats.' : 'Chat unlocked.',
+        'info'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Could not lock chat. Run the latest SQL migration in Supabase.',
+        'error'
+      );
+    }
+  };
+
+  const handleToggleLock = (conversationId: string, current: boolean) => {
+    if (!current && !settings?.chat_lock_pin_hash) {
+      setPinModalState({
+        mode: 'setup',
+        pendingLockConvId: conversationId,
+        subtitle: 'Set a 4–6 digit PIN to lock this chat and hide it from All Chats.',
+      });
+      return;
+    }
+    void applyLockChange(conversationId, !current);
+  };
+
+  const handleRequestOpenLocked = () => {
+    if (lockedUnlocked || !settings?.chat_lock_pin_hash) {
+      setLockedUnlocked(true);
+      setChatViewMode('locked');
+      return;
+    }
+    setPinModalState({ mode: 'unlock' });
+  };
+
+  const handleRelockChats = () => {
+    setLockedUnlocked(false);
+    setChatViewMode('chats');
+    const currentMem = activeConversation?.members.find(
+      (m) => m.user_id === currentUserId
+    );
+    if (currentMem?.is_locked) {
+      navigate('/app', { replace: true });
+    }
+    showToast('Locked chats hidden.', 'info');
+  };
+
+  const handleCreateChatList = async (name: string): Promise<ChatList | null> => {
+    try {
+      const created = await chatControlService.createChatList(currentUserId, name);
+      setChatLists((prev) => [...prev, created]);
+      showToast(`List "${created.name}" created.`, 'success');
+      return created;
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to create list.',
+        'error'
+      );
+      return null;
+    }
+  };
+
+  const handleDeleteChatList = async (listId: string) => {
+    try {
+      await chatControlService.deleteChatList(listId);
+      setChatLists((prev) => prev.filter((l) => l.id !== listId));
+      showToast('List deleted.', 'info');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to delete list.',
+        'error'
+      );
+    }
+  };
+
+  const handleToggleConversationInList = async (
+    listId: string,
+    conversationId: string,
+    currentlyInList: boolean
+  ) => {
+    try {
+      await chatControlService.toggleConversationInList(
+        listId,
+        conversationId,
+        currentlyInList
+      );
+      setChatLists((prev) =>
+        prev.map((l) => {
+          if (l.id !== listId) return l;
+          return {
+            ...l,
+            conversation_ids: currentlyInList
+              ? l.conversation_ids.filter((id) => id !== conversationId)
+              : [...l.conversation_ids, conversationId],
+          };
+        })
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not update list.',
+        'error'
+      );
+    }
+  };
+
+  const handleConfirmClearChat = async () => {
+    if (!conversationToClear) return;
+    setClearingChat(true);
+    try {
+      await conversationService.clearChatForMe(conversationToClear.id, currentUserId);
+      if (activeConversationId === conversationToClear.id) {
+        setMessages([]);
+        setDrawerAttachments([]);
+        setUnreadDividerInfo(null);
+      }
+      setConversationToClear(null);
+      await loadConversations();
+      showToast('Chat cleared for you.', 'info');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Could not clear chat.',
+        'error'
+      );
+    } finally {
+      setClearingChat(false);
+    }
+  };
+
+  const handleToggleBlockUser = async (
+    targetUserId: string,
+    targetName: string,
+    currentlyBlocked: boolean
+  ) => {
+    try {
+      if (currentlyBlocked) {
+        await chatControlService.unblockUser(currentUserId, targetUserId);
+        setBlockedUsers((prev) => prev.filter((b) => b.blocked_id !== targetUserId));
+        showToast(`${targetName} unblocked.`, 'success');
+      } else {
+        await chatControlService.blockUser(currentUserId, targetUserId);
+        await loadChatControls();
+        showToast(`${targetName} blocked.`, 'info');
+      }
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Could not update block status. Run the latest SQL migration in Supabase.',
+        'error'
+      );
+    }
+  };
+
   const handleAcceptRequest = async () => {
     if (!activeConversation) return;
     try {
@@ -1289,13 +1530,33 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     if (!conversationToDelete) return;
     setDeletingConv(true);
     try {
-      await conversationService.deleteConversation(conversationToDelete.id);
-      if (activeConversationId === conversationToDelete.id) {
+      const target = conversationToDelete;
+      const targetDisplay = getConversationDisplay(target, currentUserId, contactsMap);
+
+      if (target.type === 'direct') {
+        // Direct chat: delete the whole chat for me only
+        await conversationService.deleteDirectChatForMe(target.id, currentUserId);
+      } else if (targetDisplay.isAdmin) {
+        await conversationService.deleteConversation(target.id);
+      } else {
+        await conversationService.removeMember(target.id, currentUserId);
+      }
+
+      if (activeConversationId === target.id) {
+        setMessages([]);
+        setDrawerAttachments([]);
         navigate('/app', { replace: true });
       }
       setConversationToDelete(null);
       await loadConversations();
-      showToast('Conversation deleted.', 'info');
+      showToast(
+        target.type === 'direct'
+          ? 'Chat deleted for you.'
+          : targetDisplay.isAdmin
+            ? 'Group deleted.'
+            : 'You left the group.',
+        'info'
+      );
     } catch (err: unknown) {
       showToast(
         err instanceof Error ? err.message : 'Could not delete conversation.',
@@ -1364,9 +1625,18 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           <div className="min-h-0 flex-1 flex flex-col">
             {activeTab === 'chats' && (
               <ConversationListPane
-                showArchived={showArchived}
-                onToggleShowArchived={setShowArchived}
+                viewMode={chatViewMode}
+                onChangeViewMode={(next) => {
+                  if (chatViewMode === 'locked' && next !== 'locked') {
+                    setLockedUnlocked(false);
+                  }
+                  setChatViewMode(next);
+                }}
+                onRequestOpenLocked={handleRequestOpenLocked}
+                onRelockChats={handleRelockChats}
                 conversations={conversations}
+                chatLists={chatLists}
+                blockedUserIds={blockedUserIds}
                 contactsMap={contactsMap}
                 currentUserId={currentUserId}
                 activeConversationId={activeConversationId}
@@ -1378,11 +1648,22 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 messageSearchResults={messageSearchResults}
                 searchingMessages={searchingMessages}
                 onSelectConversation={handleSelectConversation}
+                onOpenInfo={(convId) => {
+                  handleSelectConversation(convId);
+                  setInfoOpen(true);
+                }}
                 onNewChat={() => setNewChatOpen(true)}
                 onNewGroup={() => setNewGroupOpen(true)}
                 onTogglePin={handleTogglePin}
-                onToggleArchive={handleToggleArchive}
+                onToggleFavorite={handleToggleFavorite}
+                onOpenAddToList={setConversationForList}
                 onToggleMute={handleToggleMute}
+                onToggleArchive={handleToggleArchive}
+                onToggleLock={handleToggleLock}
+                onRequestClearChat={setConversationToClear}
+                onToggleBlockUser={(uid, name, blocked) =>
+                  void handleToggleBlockUser(uid, name, blocked)
+                }
                 onRequestDeleteConversation={setConversationToDelete}
               />
             )}
@@ -1451,10 +1732,22 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 onOpenShareHandle={() => setShareHandleOpen(true)}
                 onOpenArchived={() => {
                   setActiveTab('chats');
-                  setShowArchived(true);
+                  setChatViewMode('archived');
                   navigate('/app/archived');
                 }}
                 onRefreshConversations={loadConversations}
+                blockedUsers={blockedUsers}
+                onUnblockUser={(blockedId, name) =>
+                  handleToggleBlockUser(blockedId, name, true)
+                }
+                onOpenChangeLockPin={() =>
+                  setPinModalState({
+                    mode: 'setup',
+                    subtitle: settings?.chat_lock_pin_hash
+                      ? 'Choose a new 4–6 digit PIN for your locked chats.'
+                      : 'Create a 4–6 digit PIN to protect locked chats.',
+                  })
+                }
               />
             )}
           </div>
@@ -1522,6 +1815,16 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               onAcceptRequest={handleAcceptRequest}
               onDeclineRequest={handleDeclineRequest}
               inCall={Boolean(callSession)}
+              isBlockedByMe={Boolean(
+                !activeDisplay?.isGroup &&
+                  activeDisplay?.otherProfile &&
+                  blockedUserIds.has(activeDisplay.otherProfile.id)
+              )}
+              onUnblockUser={() => {
+                const peer = activeDisplay?.otherProfile;
+                if (!peer) return;
+                void handleToggleBlockUser(peer.id, activeDisplay.title, true);
+              }}
               onStartCall={(callType) => {
                 if (activeDisplay?.isGroup) {
                   const groupPeers: CallPeer[] = activeConversation.members
@@ -1668,15 +1971,78 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         onCreateGroup={handleCreateGroup}
       />
 
+      <ChatListsModal
+        open={Boolean(conversationForList)}
+        conversationId={conversationForList?.id ?? null}
+        conversationTitle={
+          conversationForList
+            ? getConversationDisplay(conversationForList, currentUserId, contactsMap).title
+            : ''
+        }
+        chatLists={chatLists}
+        onToggleInList={handleToggleConversationInList}
+        onCreateList={handleCreateChatList}
+        onDeleteList={handleDeleteChatList}
+        onClose={() => setConversationForList(null)}
+      />
+
+      <ChatLockPinModal
+        open={Boolean(pinModalState)}
+        mode={pinModalState?.mode ?? 'unlock'}
+        expectedPinHash={settings?.chat_lock_pin_hash}
+        subtitle={pinModalState?.subtitle}
+        onClose={() => setPinModalState(null)}
+        onSuccess={async (newPinHash) => {
+          const pending = pinModalState;
+          if (!pending) return;
+          if (pending.mode === 'setup' && newPinHash) {
+            await updateUserSettings({ chat_lock_pin_hash: newPinHash });
+            showToast('Chat Lock PIN saved.', 'success');
+            if (pending.pendingLockConvId) {
+              await applyLockChange(pending.pendingLockConvId, true);
+            }
+          } else {
+            setLockedUnlocked(true);
+            setChatViewMode('locked');
+          }
+          setPinModalState(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(conversationToClear)}
+        title="Clear chat"
+        description="Clear all messages in this chat for you? The other person will still keep their messages."
+        confirmLabel="Clear Chat"
+        destructive
+        loading={clearingChat}
+        onConfirm={handleConfirmClearChat}
+        onCancel={() => setConversationToClear(null)}
+      />
+
       <ConfirmDialog
         open={Boolean(conversationToDelete)}
         title={
           conversationToDelete?.type === 'group'
-            ? 'Delete group conversation'
-            : 'Delete conversation'
+            ? getConversationDisplay(conversationToDelete, currentUserId, contactsMap).isAdmin
+              ? 'Delete group conversation'
+              : 'Exit group'
+            : 'Delete chat'
         }
-        description="This permanently deletes the conversation and all shared messages for its participants."
-        confirmLabel="Delete Conversation"
+        description={
+          conversationToDelete?.type === 'group'
+            ? getConversationDisplay(conversationToDelete, currentUserId, contactsMap).isAdmin
+              ? 'This permanently deletes the group and all shared messages for every member.'
+              : 'Leave this group? You will stop receiving messages from it unless re-invited.'
+            : 'Delete this chat and its message history for you? The other person will still keep their copy.'
+        }
+        confirmLabel={
+          conversationToDelete?.type === 'group'
+            ? getConversationDisplay(conversationToDelete, currentUserId, contactsMap).isAdmin
+              ? 'Delete Group'
+              : 'Exit Group'
+            : 'Delete Chat'
+        }
         destructive
         loading={deletingConv}
         onConfirm={handleConfirmDeleteConversation}

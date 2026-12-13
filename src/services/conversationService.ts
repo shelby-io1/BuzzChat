@@ -40,22 +40,40 @@ export const conversationService = {
     if (error) throw error;
     const rows = (data ?? []) as RawConversationRow[];
 
+    // Exclude conversations deleted by the current user (direct "delete for me")
+    const visibleRows = rows.filter((row) => {
+      const myMem = row.conversation_members.find((m) => m.user_id === currentUserId);
+      return !myMem?.deleted_at;
+    });
+
     // Fetch unread counts efficiently in parallel per conversation membership
     const conversations = await Promise.all(
-      rows.map(async (row) => {
+      visibleRows.map(async (row) => {
         const myMembership = row.conversation_members.find((m) => m.user_id === currentUserId);
         let unreadCount = 0;
 
         if (myMembership) {
+          const cutoffIso =
+            myMembership.cleared_at &&
+            new Date(myMembership.cleared_at).getTime() >
+              new Date(myMembership.last_read_at).getTime()
+              ? myMembership.cleared_at
+              : myMembership.last_read_at;
+
           const { count } = await supabase
             .from('messages')
             .select('id', { count: 'exact', head: true })
             .eq('conversation_id', row.id)
             .neq('sender_id', currentUserId)
             .is('deleted_at', null)
-            .gt('created_at', myMembership.last_read_at);
+            .gt('created_at', cutoffIso);
           unreadCount = count ?? 0;
         }
+
+        const isClearedLatest =
+          Boolean(myMembership?.cleared_at) &&
+          new Date(row.last_message_at).getTime() <=
+            new Date(myMembership!.cleared_at!).getTime();
 
         return {
           id: row.id,
@@ -67,7 +85,7 @@ export const conversationService = {
           request_status: row.request_status ?? 'accepted',
           requested_by: row.requested_by ?? null,
           last_message_at: row.last_message_at,
-          last_message_preview: row.last_message_preview,
+          last_message_preview: isClearedLatest ? null : row.last_message_preview,
           created_at: row.created_at,
           updated_at: row.updated_at,
           members: row.conversation_members,
@@ -123,7 +141,19 @@ export const conversationService = {
   async updateMemberPreferences(
     conversationId: string,
     userId: string,
-    updates: Partial<Pick<ConversationMember, 'is_pinned' | 'is_archived' | 'is_muted' | 'last_read_at'>>
+    updates: Partial<
+      Pick<
+        ConversationMember,
+        | 'is_pinned'
+        | 'is_archived'
+        | 'is_muted'
+        | 'is_favorite'
+        | 'is_locked'
+        | 'cleared_at'
+        | 'deleted_at'
+        | 'last_read_at'
+      >
+    >
   ) {
     const supabase = getSupabaseClient();
     const { error } = await supabase
@@ -132,6 +162,27 @@ export const conversationService = {
       .eq('conversation_id', conversationId)
       .eq('user_id', userId);
     if (error) throw error;
+  },
+
+  async clearChatForMe(conversationId: string, userId: string) {
+    const now = new Date().toISOString();
+    await this.updateMemberPreferences(conversationId, userId, {
+      cleared_at: now,
+      last_read_at: now,
+    });
+  },
+
+  async deleteDirectChatForMe(conversationId: string, userId: string) {
+    const now = new Date().toISOString();
+    await this.updateMemberPreferences(conversationId, userId, {
+      cleared_at: now,
+      deleted_at: now,
+      last_read_at: now,
+      is_pinned: false,
+      is_archived: false,
+      is_locked: false,
+      is_favorite: false,
+    });
   },
 
   async addGroupMembers(conversationId: string, userIds: string[]) {

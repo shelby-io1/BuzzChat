@@ -47,6 +47,7 @@ export interface UserSettings {
   allow_search_by_name: boolean;
   show_deleted_notice: boolean;
   is_private_account?: boolean;
+  chat_lock_pin_hash?: string | null;
   enter_to_send: boolean;
   updated_at: string;
 }
@@ -67,6 +68,10 @@ export interface ConversationMember {
   is_pinned: boolean;
   is_archived: boolean;
   is_muted: boolean;
+  is_favorite?: boolean;
+  is_locked?: boolean;
+  cleared_at?: string | null;
+  deleted_at?: string | null;
   joined_at: string;
   last_read_at: string;
   profile?: Profile;
@@ -175,6 +180,21 @@ export interface BuzzPost {
   reply_count?: number;
   repost_count?: number;
   my_repost_id?: string | null;
+}
+
+export interface ChatList {
+  id: string;
+  user_id: string;
+  name: string;
+  created_at: string;
+  conversation_ids: string[];
+}
+
+export interface UserBlock {
+  blocker_id: string;
+  blocked_id: string;
+  created_at: string;
+  blocked_profile?: Profile;
 }
 
 export type RailTab = 'chats' | 'buzz' | 'calls' | 'search' | 'profile';

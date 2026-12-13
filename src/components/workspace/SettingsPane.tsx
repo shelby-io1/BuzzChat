@@ -3,6 +3,7 @@ import {
   Archive,
   ArrowLeft,
   AtSign,
+  Ban,
   Bell,
   Check,
   CheckCircle2,
@@ -32,9 +33,10 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useToast } from '../../contexts/ToastContext';
 import { authService } from '../../services/authService';
+import { Avatar } from '../ui/Avatar';
 import { BuzzChatMark } from '../ui/BuzzChatLogo';
 import { CustomThemeEditor } from './CustomThemeEditor';
-import type { CustomThemeConfig, ThemePreference } from '../../types/chat';
+import type { CustomThemeConfig, ThemePreference, UserBlock } from '../../types/chat';
 
 type SettingsSection =
   | 'account'
@@ -138,6 +140,9 @@ interface SettingsPaneProps {
   onOpenShareHandle?: () => void;
   onOpenArchived?: () => void;
   onRefreshConversations?: () => Promise<void>;
+  blockedUsers?: UserBlock[];
+  onUnblockUser?: (blockedId: string, name: string) => Promise<void>;
+  onOpenChangeLockPin?: () => void;
   embedded?: boolean;
 }
 
@@ -145,6 +150,9 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
   onOpenShareHandle,
   onOpenArchived,
   onRefreshConversations,
+  blockedUsers = [],
+  onUnblockUser,
+  onOpenChangeLockPin,
   embedded = false,
 }) => {
   const { user, profile, settings, updateUserSettings } = useAuth();
@@ -830,6 +838,93 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                   checked={settings?.show_deleted_notice ?? true}
                   onChange={(v) => handleToggle('show_deleted_notice', v)}
                 />
+              </section>
+
+              <section className="p-4 space-y-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                  Chat Lock &amp; Blocked Contacts
+                </p>
+
+                {onOpenChangeLockPin && (
+                  <button
+                    type="button"
+                    onClick={onOpenChangeLockPin}
+                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2.5 text-left hover:bg-[var(--cf-surface-hover)] transition-colors"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Lock className="h-4 w-4 shrink-0 text-[var(--cf-accent)]" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-[var(--cf-ink)]">
+                          {settings?.chat_lock_pin_hash
+                            ? 'Change Chat Lock PIN'
+                            : 'Set Chat Lock PIN'}
+                        </p>
+                        <p className="truncate text-[11px] text-[var(--cf-muted)]">
+                          {settings?.chat_lock_pin_hash
+                            ? 'Update the PIN used to open locked chats'
+                            : 'Create a 4–6 digit PIN to lock private chats'}
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-[var(--cf-muted)]" />
+                  </button>
+                )}
+
+                <div className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] overflow-hidden">
+                  <div className="flex items-center justify-between border-b border-[var(--cf-border)] px-3 py-2">
+                    <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--cf-ink)]">
+                      <Ban className="h-3.5 w-3.5 text-[var(--cf-danger)]" />
+                      <span>Blocked contacts</span>
+                    </span>
+                    <span className="tabular-nums text-[11px] text-[var(--cf-muted)]">
+                      {blockedUsers.length}
+                    </span>
+                  </div>
+                  {blockedUsers.length === 0 ? (
+                    <p className="px-3 py-3 text-xs text-[var(--cf-muted)]">
+                      No blocked contacts.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[var(--cf-border)]">
+                      {blockedUsers.map((entry) => {
+                        const name =
+                          entry.blocked_profile?.full_name || 'BuzzChat Member';
+                        const uname = entry.blocked_profile?.username || 'member';
+                        return (
+                          <div
+                            key={entry.blocked_id}
+                            className="flex items-center justify-between gap-2 px-3 py-2"
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <Avatar
+                                name={name}
+                                src={entry.blocked_profile?.avatar_url}
+                                size="xs"
+                              />
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-medium text-[var(--cf-ink)]">
+                                  {name}
+                                </p>
+                                <p className="truncate text-[11px] text-[var(--cf-muted)]">
+                                  @{uname}
+                                </p>
+                              </div>
+                            </div>
+                            {onUnblockUser && (
+                              <button
+                                type="button"
+                                onClick={() => void onUnblockUser(entry.blocked_id, name)}
+                                className="shrink-0 rounded-md border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]"
+                              >
+                                Unblock
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </section>
 
               <section className="p-4">

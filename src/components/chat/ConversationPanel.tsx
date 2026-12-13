@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import {
   ArrowDown,
   ArrowLeft,
+  Ban,
   Bell,
   BellOff,
   Check,
@@ -59,6 +60,8 @@ interface ConversationPanelProps {
   onDeclineRequest: () => Promise<void>;
   onStartCall: (callType: 'audio' | 'video') => void;
   inCall: boolean;
+  isBlockedByMe?: boolean;
+  onUnblockUser?: () => void;
 }
 
 export const ConversationPanel: React.FC<ConversationPanelProps> = ({
@@ -91,6 +94,8 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   onDeclineRequest,
   onStartCall,
   inCall,
+  isBlockedByMe = false,
+  onUnblockUser,
 }) => {
   const { preference, customTheme } = useTheme();
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
@@ -178,12 +183,13 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
     if (display.isGroup) {
       return display.subtitle;
     }
+    if (isBlockedByMe) return 'Blocked';
     if (isOnline) return 'Online';
     if (display.otherProfile?.last_seen_at) {
       return formatLastSeen(display.otherProfile.last_seen_at);
     }
     return display.subtitle;
-  }, [typingNames, display, isOnline, lastSeenTick]);
+  }, [typingNames, display, isOnline, isBlockedByMe, lastSeenTick]);
 
   // Reset per-thread UI state when conversation changes
   useEffect(() => {
@@ -366,7 +372,7 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
               src={display.avatarUrl}
               size="md"
               isGroup={display.isGroup}
-              isOnline={!display.isPendingRequest && isOnline}
+              isOnline={!display.isPendingRequest && !isBlockedByMe && isOnline}
             />
             <div className="min-w-0">
               <h2 className="truncate font-serif-editorial text-base font-semibold text-[var(--cf-ink)]">
@@ -387,6 +393,7 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
 
         <div className="flex shrink-0 items-center gap-1">
           {!display.isPendingRequest &&
+            !isBlockedByMe &&
             ((display.isGroup &&
               conversation.members.some((m) => m.user_id !== currentUserId)) ||
               (!display.isGroup && Boolean(display.otherProfile))) && (
@@ -625,7 +632,27 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
       )}
 
       {/* Composer or Request Controls */}
-      {display.isIncomingRequest ? (
+      {isBlockedByMe ? (
+        <div className="border-t border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div className="mx-auto flex max-w-lg flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
+            <div className="flex items-center gap-2.5">
+              <Ban className="h-4 w-4 shrink-0 text-[var(--cf-danger)]" />
+              <p className="text-xs leading-relaxed text-[var(--cf-muted)]">
+                You blocked <span className="font-medium text-[var(--cf-ink)]">{display.title}</span>. Unblock them to send messages or place calls again.
+              </p>
+            </div>
+            {onUnblockUser && (
+              <button
+                type="button"
+                onClick={onUnblockUser}
+                className="whitespace-nowrap shrink-0 rounded-lg bg-[var(--cf-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] transition-colors"
+              >
+                Unblock
+              </button>
+            )}
+          </div>
+        </div>
+      ) : display.isIncomingRequest ? (
         <div className="border-t border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           <div className="mx-auto max-w-lg text-center space-y-3">
             <div className="space-y-1">

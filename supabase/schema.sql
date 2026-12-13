@@ -37,6 +37,7 @@ create table if not exists public.user_settings (
   allow_search_by_name boolean not null default false,
   show_deleted_notice boolean not null default true,
   is_private_account boolean not null default false,
+  chat_lock_pin_hash text,
   enter_to_send boolean not null default true,
   updated_at timestamptz not null default now()
 );
@@ -47,6 +48,8 @@ alter table public.user_settings
   add column if not exists show_deleted_notice boolean not null default true;
 alter table public.user_settings
   add column if not exists is_private_account boolean not null default false;
+alter table public.user_settings
+  add column if not exists chat_lock_pin_hash text;
 alter table public.user_settings
   add column if not exists custom_theme jsonb;
 alter table public.user_settings
@@ -104,10 +107,23 @@ create table if not exists public.conversation_members (
   is_pinned boolean not null default false,
   is_archived boolean not null default false,
   is_muted boolean not null default false,
+  is_favorite boolean not null default false,
+  is_locked boolean not null default false,
+  cleared_at timestamptz,
+  deleted_at timestamptz,
   joined_at timestamptz not null default now(),
   last_read_at timestamptz not null default now(),
   primary key (conversation_id, user_id)
 );
+
+alter table public.conversation_members
+  add column if not exists is_favorite boolean not null default false;
+alter table public.conversation_members
+  add column if not exists is_locked boolean not null default false;
+alter table public.conversation_members
+  add column if not exists cleared_at timestamptz;
+alter table public.conversation_members
+  add column if not exists deleted_at timestamptz;
 
 create index if not exists idx_conv_members_user on public.conversation_members (user_id);
 
@@ -239,6 +255,39 @@ create table if not exists public.buzz_likes (
 
 create index if not exists idx_buzz_likes_post on public.buzz_likes (post_id);
 
+-- 15. CUSTOM CHAT LISTS (WhatsApp-style lists like Work, Family, Friends)
+create table if not exists public.chat_lists (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  name text not null,
+  created_at timestamptz not null default now(),
+  constraint chat_list_name_length check (char_length(trim(name)) >= 1 and char_length(trim(name)) <= 32),
+  constraint unique_user_chat_list unique (user_id, name)
+);
+
+create index if not exists idx_chat_lists_user on public.chat_lists (user_id, created_at asc);
+
+-- 16. CHAT LIST ITEMS
+create table if not exists public.chat_list_items (
+  list_id uuid not null references public.chat_lists(id) on delete cascade,
+  conversation_id uuid not null references public.conversations(id) on delete cascade,
+  added_at timestamptz not null default now(),
+  primary key (list_id, conversation_id)
+);
+
+create index if not exists idx_chat_list_items_conv on public.chat_list_items (conversation_id);
+
+-- 17. USER BLOCKS
+create table if not exists public.user_blocks (
+  blocker_id uuid not null references public.profiles(id) on delete cascade,
+  blocked_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (blocker_id, blocked_id),
+  constraint no_self_block check (blocker_id <> blocked_id)
+);
+
+create index if not exists idx_user_blocks_blocked on public.user_blocks (blocked_id);
+
 -- Ensure Realtime DELETE events include conversation_id for filtered listeners
 alter table public.messages replica identity full;
 
@@ -288,6 +337,21 @@ as $$
   );
 $$;
 
+create or replace function public.is_blocked_between(p_user_a uuid, p_user_b uuid)
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.user_blocks
+    where (blocker_id = p_user_a and blocked_id = p_user_b)
+       or (blocker_id = p_user_b and blocked_id = p_user_a)
+  );
+$$;
+
 create or replace function public.can_view_user_content(p_author_id uuid, p_viewer_id uuid)
 returns boolean
 language sql
@@ -297,15 +361,20 @@ set search_path = public
 as $$
   select
     p_author_id = p_viewer_id
-    or not public.is_account_private(p_author_id)
-    or exists (
-      select 1
-      from public.conversation_members m1
-      join public.conversation_members m2 on m2.conversation_id = m1.conversation_id
-      join public.conversations c on c.id = m1.conversation_id
-      where m1.user_id = p_viewer_id
-        and m2.user_id = p_author_id
-        and c.request_status = 'accepted'
+    or (
+      not public.is_blocked_between(p_author_id, p_viewer_id)
+      and (
+        not public.is_account_private(p_author_id)
+        or exists (
+          select 1
+          from public.conversation_members m1
+          join public.conversation_members m2 on m2.conversation_id = m1.conversation_id
+          join public.conversations c on c.id = m1.conversation_id
+          where m1.user_id = p_viewer_id
+            and m2.user_id = p_author_id
+            and c.request_status = 'accepted'
+        )
+      )
     );
 $$;
 
@@ -381,6 +450,12 @@ begin
   limit 1;
 
   if v_existing_id is not null then
+    -- Restore thread for caller if they previously deleted it for themselves
+    update public.conversation_members
+    set deleted_at = null
+    where conversation_id = v_existing_id
+      and user_id = v_caller
+      and deleted_at is not null;
     return v_existing_id;
   end if;
 
@@ -432,17 +507,33 @@ set search_path = public
 as $$
 declare
   v_status text;
+  v_type text;
   v_requested_by uuid;
+  v_other_user_id uuid;
   v_existing_count integer;
 begin
   if not public.is_conversation_member(p_conversation_id, p_user_id) then
     return false;
   end if;
 
-  select c.request_status, c.requested_by
-  into v_status, v_requested_by
+  select c.request_status, c.requested_by, c.type
+  into v_status, v_requested_by, v_type
   from public.conversations c
   where c.id = p_conversation_id;
+
+  -- Block enforcement for direct conversations
+  if v_type = 'direct' then
+    select cm.user_id
+    into v_other_user_id
+    from public.conversation_members cm
+    where cm.conversation_id = p_conversation_id
+      and cm.user_id <> p_user_id
+    limit 1;
+
+    if v_other_user_id is not null and public.is_blocked_between(p_user_id, v_other_user_id) then
+      return false;
+    end if;
+  end if;
 
   if v_status is null or v_status = 'accepted' then
     return true;
@@ -663,6 +754,14 @@ begin
       updated_at = now()
   where id = new.conversation_id;
 
+  -- Revive a direct chat that a member previously deleted for themselves when a new message arrives
+  if tg_op = 'INSERT' then
+    update public.conversation_members
+    set deleted_at = null
+    where conversation_id = new.conversation_id
+      and deleted_at is not null;
+  end if;
+
   return new;
 end;
 $$;
@@ -776,6 +875,9 @@ alter table public.user_statuses enable row level security;
 alter table public.status_views enable row level security;
 alter table public.buzz_posts enable row level security;
 alter table public.buzz_likes enable row level security;
+alter table public.chat_lists enable row level security;
+alter table public.chat_list_items enable row level security;
+alter table public.user_blocks enable row level security;
 
 -- PROFILES POLICIES
 drop policy if exists "profiles_select_authenticated" on public.profiles;
@@ -999,17 +1101,22 @@ create policy "statuses_select_connected"
     expires_at > now()
     and (
       user_id = auth.uid()
-      or not public.is_account_private(user_statuses.user_id)
-      or exists (
-        select 1
-        from public.conversation_members m1
-        join public.conversation_members m2
-          on m2.conversation_id = m1.conversation_id
-        join public.conversations c
-          on c.id = m1.conversation_id
-        where m1.user_id = auth.uid()
-          and m2.user_id = user_statuses.user_id
-          and c.request_status = 'accepted'
+      or (
+        not public.is_blocked_between(user_statuses.user_id, auth.uid())
+        and (
+          not public.is_account_private(user_statuses.user_id)
+          or exists (
+            select 1
+            from public.conversation_members m1
+            join public.conversation_members m2
+              on m2.conversation_id = m1.conversation_id
+            join public.conversations c
+              on c.id = m1.conversation_id
+            where m1.user_id = auth.uid()
+              and m2.user_id = user_statuses.user_id
+              and c.request_status = 'accepted'
+          )
+        )
       )
     )
   );
@@ -1089,6 +1196,86 @@ create policy "buzz_likes_delete_own"
   on public.buzz_likes for delete
   to authenticated
   using (user_id = auth.uid());
+
+-- CHAT LISTS POLICIES
+drop policy if exists "chat_lists_select_own" on public.chat_lists;
+create policy "chat_lists_select_own"
+  on public.chat_lists for select
+  to authenticated
+  using (user_id = auth.uid());
+
+drop policy if exists "chat_lists_insert_own" on public.chat_lists;
+create policy "chat_lists_insert_own"
+  on public.chat_lists for insert
+  to authenticated
+  with check (user_id = auth.uid());
+
+drop policy if exists "chat_lists_update_own" on public.chat_lists;
+create policy "chat_lists_update_own"
+  on public.chat_lists for update
+  to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid());
+
+drop policy if exists "chat_lists_delete_own" on public.chat_lists;
+create policy "chat_lists_delete_own"
+  on public.chat_lists for delete
+  to authenticated
+  using (user_id = auth.uid());
+
+-- CHAT LIST ITEMS POLICIES
+drop policy if exists "chat_list_items_select_own" on public.chat_list_items;
+create policy "chat_list_items_select_own"
+  on public.chat_list_items for select
+  to authenticated
+  using (
+    exists (
+      select 1 from public.chat_lists l
+      where l.id = list_id and l.user_id = auth.uid()
+    )
+  );
+
+drop policy if exists "chat_list_items_insert_own" on public.chat_list_items;
+create policy "chat_list_items_insert_own"
+  on public.chat_list_items for insert
+  to authenticated
+  with check (
+    public.is_conversation_member(conversation_id, auth.uid())
+    and exists (
+      select 1 from public.chat_lists l
+      where l.id = list_id and l.user_id = auth.uid()
+    )
+  );
+
+drop policy if exists "chat_list_items_delete_own" on public.chat_list_items;
+create policy "chat_list_items_delete_own"
+  on public.chat_list_items for delete
+  to authenticated
+  using (
+    exists (
+      select 1 from public.chat_lists l
+      where l.id = list_id and l.user_id = auth.uid()
+    )
+  );
+
+-- USER BLOCKS POLICIES
+drop policy if exists "user_blocks_select_own" on public.user_blocks;
+create policy "user_blocks_select_own"
+  on public.user_blocks for select
+  to authenticated
+  using (blocker_id = auth.uid());
+
+drop policy if exists "user_blocks_insert_own" on public.user_blocks;
+create policy "user_blocks_insert_own"
+  on public.user_blocks for insert
+  to authenticated
+  with check (blocker_id = auth.uid());
+
+drop policy if exists "user_blocks_delete_own" on public.user_blocks;
+create policy "user_blocks_delete_own"
+  on public.user_blocks for delete
+  to authenticated
+  using (blocker_id = auth.uid());
 
 -- MESSAGE RECEIPTS POLICIES
 drop policy if exists "receipts_select_member" on public.message_receipts;
@@ -1411,6 +1598,7 @@ grant usage, select on all sequences in schema public to authenticated, service_
 grant execute on function public.is_conversation_member(uuid, uuid) to authenticated;
 grant execute on function public.is_conversation_admin(uuid, uuid) to authenticated;
 grant execute on function public.is_account_private(uuid) to authenticated;
+grant execute on function public.is_blocked_between(uuid, uuid) to authenticated;
 grant execute on function public.can_view_user_content(uuid, uuid) to authenticated;
 grant execute on function public.create_direct_conversation(uuid) to authenticated;
 grant execute on function public.create_group_conversation(text, text, uuid[]) to authenticated;

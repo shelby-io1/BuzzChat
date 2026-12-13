@@ -3,16 +3,24 @@ import {
   Archive,
   ArchiveRestore,
   ArrowLeft,
+  Ban,
   Bell,
   BellOff,
   ChevronRight,
+  Eraser,
   Inbox,
+  Info,
+  ListPlus,
+  Lock,
+  LogOut,
   MessageSquarePlus,
   MoreVertical,
   Pin,
   PinOff,
   Search,
+  Star,
   Trash2,
+  Unlock,
   Users,
   X,
 } from 'lucide-react';
@@ -21,12 +29,18 @@ import { EmptyState } from '../ui/EmptyState';
 import { formatConversationDate } from '../../utils/formatters';
 import { formatCallLogPreview } from '../../utils/callHelpers';
 import { getConversationDisplay } from '../../utils/conversationHelpers';
-import type { Contact, Conversation, Message } from '../../types/chat';
+import type { ChatList, Contact, Conversation, Message } from '../../types/chat';
+
+export type ChatListViewMode = 'chats' | 'archived' | 'locked';
 
 interface ConversationListPaneProps {
-  showArchived: boolean;
-  onToggleShowArchived: (show: boolean) => void;
+  viewMode: ChatListViewMode;
+  onChangeViewMode: (next: ChatListViewMode) => void;
+  onRequestOpenLocked: () => void;
+  onRelockChats: () => void;
   conversations: Conversation[];
+  chatLists: ChatList[];
+  blockedUserIds: Set<string>;
   contactsMap: Map<string, Contact>;
   currentUserId: string;
   activeConversationId: string | null;
@@ -38,18 +52,28 @@ interface ConversationListPaneProps {
   messageSearchResults: Message[];
   searchingMessages: boolean;
   onSelectConversation: (conversationId: string, jumpToMessageId?: string) => void;
+  onOpenInfo: (conversationId: string) => void;
   onNewChat: () => void;
   onNewGroup: () => void;
   onTogglePin: (conversationId: string, current: boolean) => void;
-  onToggleArchive: (conversationId: string, current: boolean) => void;
+  onToggleFavorite: (conversationId: string, current: boolean) => void;
+  onOpenAddToList: (conversation: Conversation) => void;
   onToggleMute: (conversationId: string, current: boolean) => void;
+  onToggleArchive: (conversationId: string, current: boolean) => void;
+  onToggleLock: (conversationId: string, current: boolean) => void;
+  onRequestClearChat: (conversation: Conversation) => void;
+  onToggleBlockUser: (targetUserId: string, targetName: string, currentlyBlocked: boolean) => void;
   onRequestDeleteConversation: (conversation: Conversation) => void;
 }
 
 export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
-  showArchived,
-  onToggleShowArchived,
+  viewMode,
+  onChangeViewMode,
+  onRequestOpenLocked,
+  onRelockChats,
   conversations,
+  chatLists,
+  blockedUserIds,
   contactsMap,
   currentUserId,
   activeConversationId,
@@ -61,21 +85,38 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
   messageSearchResults,
   searchingMessages,
   onSelectConversation,
+  onOpenInfo,
   onNewChat,
   onNewGroup,
   onTogglePin,
-  onToggleArchive,
+  onToggleFavorite,
+  onOpenAddToList,
   onToggleMute,
+  onToggleArchive,
+  onToggleLock,
+  onRequestClearChat,
+  onToggleBlockUser,
   onRequestDeleteConversation,
 }) => {
-  const [filterMode, setFilterMode] = useState<'all' | 'unread' | 'requests'>('all');
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  // 'all' | 'unread' | 'favorites' | 'requests' | 'list:<id>'
+  const [filterMode, setFilterMode] = useState<string>('all');
+  const [openMenu, setOpenMenu] = useState<{ id: string; flipUp: boolean } | null>(null);
+
+  // Reset custom list filter if that list was deleted
+  useEffect(() => {
+    if (filterMode.startsWith('list:')) {
+      const listId = filterMode.slice(5);
+      if (!chatLists.some((l) => l.id === listId)) {
+        setFilterMode('all');
+      }
+    }
+  }, [chatLists, filterMode]);
 
   useEffect(() => {
-    if (!openMenuId) return;
-    const handleDismiss = () => setOpenMenuId(null);
+    if (!openMenu) return;
+    const handleDismiss = () => setOpenMenu(null);
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenuId(null);
+      if (e.key === 'Escape') setOpenMenu(null);
     };
     window.addEventListener('click', handleDismiss);
     window.addEventListener('keydown', handleKey);
@@ -83,19 +124,27 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
       window.removeEventListener('click', handleDismiss);
       window.removeEventListener('keydown', handleKey);
     };
-  }, [openMenuId]);
+  }, [openMenu]);
 
   const conversationMap = useMemo(
     () => new Map(conversations.map((c) => [c.id, c])),
     [conversations]
   );
 
+  const activeListConvSet = useMemo(() => {
+    if (!filterMode.startsWith('list:')) return null;
+    const listId = filterMode.slice(5);
+    const found = chatLists.find((l) => l.id === listId);
+    return found ? new Set(found.conversation_ids) : new Set<string>();
+  }, [filterMode, chatLists]);
+
   const hasUnreadChats = useMemo(
     () =>
       conversations.some((conv) => {
         const display = getConversationDisplay(conv, currentUserId, contactsMap);
         const archived = display.myMembership?.is_archived ?? false;
-        return !archived && !display.isIncomingRequest && conv.unread_count > 0;
+        const locked = display.myMembership?.is_locked ?? false;
+        return !archived && !locked && !display.isIncomingRequest && conv.unread_count > 0;
       }),
     [conversations, currentUserId, contactsMap]
   );
@@ -105,7 +154,8 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
       conversations.filter((conv) => {
         const display = getConversationDisplay(conv, currentUserId, contactsMap);
         const archived = display.myMembership?.is_archived ?? false;
-        return !archived && display.isIncomingRequest;
+        const locked = display.myMembership?.is_locked ?? false;
+        return !archived && !locked && display.isIncomingRequest;
       }).length,
     [conversations, currentUserId, contactsMap]
   );
@@ -115,7 +165,20 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
     let unread = 0;
     for (const conv of conversations) {
       const display = getConversationDisplay(conv, currentUserId, contactsMap);
-      if (display.myMembership?.is_archived) {
+      if (display.myMembership?.is_archived && !display.myMembership?.is_locked) {
+        count += 1;
+        unread += conv.unread_count;
+      }
+    }
+    return { count, unread };
+  }, [conversations, currentUserId, contactsMap]);
+
+  const lockedStats = useMemo(() => {
+    let count = 0;
+    let unread = 0;
+    for (const conv of conversations) {
+      const display = getConversationDisplay(conv, currentUserId, contactsMap);
+      if (display.myMembership?.is_locked) {
         count += 1;
         unread += conv.unread_count;
       }
@@ -125,21 +188,29 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
 
   const filteredConversations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const isArchivedMode = showArchived;
 
     return conversations
       .filter((conv) => {
         const display = getConversationDisplay(conv, currentUserId, contactsMap);
         const archived = display.myMembership?.is_archived ?? false;
-        if (archived !== isArchivedMode) return false;
+        const locked = display.myMembership?.is_locked ?? false;
+        const favorite = display.myMembership?.is_favorite ?? false;
 
-        if (!isArchivedMode) {
+        if (viewMode === 'locked') {
+          if (!locked) return false;
+        } else if (viewMode === 'archived') {
+          if (locked || !archived) return false;
+        } else {
+          // Normal 'chats' view: hide locked & archived threads
+          if (locked || archived) return false;
+
           if (filterMode === 'requests') {
             if (!display.isIncomingRequest) return false;
           } else {
-            // Keep incoming pending requests separated in the Requests tab (Instagram-style)
             if (display.isIncomingRequest) return false;
             if (filterMode === 'unread' && conv.unread_count === 0) return false;
+            if (filterMode === 'favorites' && !favorite) return false;
+            if (activeListConvSet && !activeListConvSet.has(conv.id)) return false;
           }
         }
 
@@ -160,17 +231,47 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
           new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime()
         );
       });
-  }, [conversations, showArchived, currentUserId, contactsMap, filterMode, searchQuery]);
+  }, [
+    conversations,
+    viewMode,
+    currentUserId,
+    contactsMap,
+    filterMode,
+    activeListConvSet,
+    searchQuery,
+  ]);
+
+  // Never leak locked chat messages in global message search outside locked mode
+  const visibleMessageSearchResults = useMemo(() => {
+    if (viewMode === 'locked') return messageSearchResults;
+    return messageSearchResults.filter((msg) => {
+      const conv = conversationMap.get(msg.conversation_id);
+      const myMem = conv?.members.find((m) => m.user_id === currentUserId);
+      if (myMem?.is_locked) return false;
+      if (
+        myMem?.cleared_at &&
+        new Date(msg.created_at).getTime() <= new Date(myMem.cleared_at).getTime()
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [messageSearchResults, viewMode, conversationMap, currentUserId]);
+
+  const activeListName = useMemo(() => {
+    if (!filterMode.startsWith('list:')) return null;
+    return chatLists.find((l) => l.id === filterMode.slice(5))?.name ?? null;
+  }, [filterMode, chatLists]);
 
   return (
     <div className="flex h-full flex-col bg-[var(--cf-surface)]">
       {/* Header */}
       <div className="flex min-h-[65px] items-center justify-between border-b border-[var(--cf-border)] px-4 py-3.5">
         <div className="flex items-center gap-2">
-          {showArchived && (
+          {viewMode !== 'chats' && (
             <button
               type="button"
-              onClick={() => onToggleShowArchived(false)}
+              onClick={() => onChangeViewMode('chats')}
               aria-label="Back to messages"
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
             >
@@ -178,10 +279,15 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
             </button>
           )}
           <h1 className="font-serif-editorial text-xl font-semibold text-[var(--cf-ink)]">
-            {showArchived ? 'Archived' : 'Messages'}
+            {viewMode === 'archived'
+              ? 'Archived'
+              : viewMode === 'locked'
+                ? 'Locked chats'
+                : 'Messages'}
           </h1>
         </div>
-        {!showArchived && (
+
+        {viewMode === 'chats' && (
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -203,9 +309,20 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
             </button>
           </div>
         )}
+
+        {viewMode === 'locked' && (
+          <button
+            type="button"
+            onClick={onRelockChats}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+          >
+            <Lock className="h-3.5 w-3.5 text-[var(--cf-accent)]" />
+            <span>Lock</span>
+          </button>
+        )}
       </div>
 
-      {/* Search & Filter */}
+      {/* Search & Scrollable Filter Pills */}
       <div className="space-y-2.5 border-b border-[var(--cf-border)] px-4 py-3">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cf-muted)]" />
@@ -229,36 +346,37 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
           )}
         </div>
 
-        {!showArchived && (
-          <div className="flex items-center gap-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-1">
+        {viewMode === 'chats' && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             <button
               type="button"
               onClick={() => setFilterMode('all')}
-              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                 filterMode === 'all'
-                  ? 'bg-[var(--cf-accent)] text-[#F5F0E5]'
-                  : 'text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
+                  ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                  : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
               }`}
             >
-              <span>All Chats</span>
+              <span>All</span>
               {hasUnreadChats && (
                 <span
                   aria-label="Unread messages"
                   className={`h-2 w-2 shrink-0 rounded-full ${
                     filterMode === 'all'
-                      ? 'bg-[#86EFAC] ring-2 ring-[#F5F0E5]/30'
+                      ? 'bg-[#86EFAC] ring-2 ring-white/30'
                       : 'bg-[#22C55E]'
                   }`}
                 />
               )}
             </button>
+
             <button
               type="button"
               onClick={() => setFilterMode('unread')}
-              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                 filterMode === 'unread'
-                  ? 'bg-[var(--cf-accent)] text-[#F5F0E5]'
-                  : 'text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
+                  ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                  : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
               }`}
             >
               <span>Unread</span>
@@ -267,19 +385,33 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                   aria-label="Unread messages"
                   className={`h-2 w-2 shrink-0 rounded-full ${
                     filterMode === 'unread'
-                      ? 'bg-[#86EFAC] ring-2 ring-[#F5F0E5]/30'
+                      ? 'bg-[#86EFAC] ring-2 ring-white/30'
                       : 'bg-[#22C55E]'
                   }`}
                 />
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setFilterMode('favorites')}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                filterMode === 'favorites'
+                  ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                  : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
+              }`}
+            >
+              <Star className="h-3 w-3" />
+              <span>Favourites</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setFilterMode('requests')}
-              className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                 filterMode === 'requests'
-                  ? 'bg-[var(--cf-accent)] text-[#F5F0E5]'
-                  : 'text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
+                  ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                  : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
               }`}
             >
               <span>Requests</span>
@@ -287,46 +419,96 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                 <span
                   className={`tabular-nums flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold ${
                     filterMode === 'requests'
-                      ? 'bg-[#F5F0E5] text-[var(--cf-accent)]'
-                      : 'bg-[var(--cf-accent)] text-[#F5F0E5]'
+                      ? 'bg-[var(--cf-canvas)] text-[var(--cf-ink)]'
+                      : 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
                   }`}
                 >
                   {incomingRequestCount > 99 ? '99+' : incomingRequestCount}
                 </span>
               )}
             </button>
+
+            {chatLists.map((list) => {
+              const key = `list:${list.id}`;
+              const active = filterMode === key;
+              return (
+                <button
+                  key={list.id}
+                  type="button"
+                  onClick={() => setFilterMode(key)}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                      : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
+                  }`}
+                >
+                  <span>{list.name}</span>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
 
-      {/* Always-visible Archived Button at top of Chats */}
-      {!showArchived && !searchQuery.trim() && (
-        <button
-          type="button"
-          onClick={() => onToggleShowArchived(true)}
-          className="flex w-full shrink-0 items-center justify-between gap-3 border-b border-[var(--cf-border)] px-4 py-2.5 text-left transition-colors hover:bg-[var(--cf-surface-hover)]"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--cf-canvas)] text-[var(--cf-accent)]">
-              <Archive className="h-4 w-4" />
-            </span>
-            <span className="text-sm font-medium text-[var(--cf-ink)]">
-              Archived
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            {archivedStats.unread > 0 ? (
-              <span className="tabular-nums flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--cf-accent)] px-1.5 text-[11px] font-semibold text-[var(--cf-accent-ink)]">
-                {archivedStats.unread}
+      {/* Top Rows: Locked Chats (when >=1) + Archived (always shown) */}
+      {viewMode === 'chats' && !searchQuery.trim() && (
+        <div className="shrink-0 divide-y divide-[var(--cf-border)] border-b border-[var(--cf-border)]">
+          {lockedStats.count > 0 && (
+            <button
+              type="button"
+              onClick={onRequestOpenLocked}
+              className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[var(--cf-surface-hover)]"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--cf-canvas)] text-[var(--cf-accent)]">
+                  <Lock className="h-4 w-4" />
+                </span>
+                <span className="text-sm font-medium text-[var(--cf-ink)]">
+                  Locked chats
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {lockedStats.unread > 0 ? (
+                  <span className="tabular-nums flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--cf-accent)] px-1.5 text-[11px] font-semibold text-[var(--cf-accent-ink)]">
+                    {lockedStats.unread}
+                  </span>
+                ) : (
+                  <span className="tabular-nums text-xs text-[var(--cf-muted)]">
+                    {lockedStats.count}
+                  </span>
+                )}
+                <ChevronRight className="h-4 w-4 text-[var(--cf-muted)]" />
+              </div>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onChangeViewMode('archived')}
+            className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[var(--cf-surface-hover)]"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--cf-canvas)] text-[var(--cf-accent)]">
+                <Archive className="h-4 w-4" />
               </span>
-            ) : (
-              <span className="tabular-nums text-xs text-[var(--cf-muted)]">
-                {archivedStats.count}
+              <span className="text-sm font-medium text-[var(--cf-ink)]">
+                Archived
               </span>
-            )}
-            <ChevronRight className="h-4 w-4 text-[var(--cf-muted)]" />
-          </div>
-        </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {archivedStats.unread > 0 ? (
+                <span className="tabular-nums flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--cf-accent)] px-1.5 text-[11px] font-semibold text-[var(--cf-accent-ink)]">
+                  {archivedStats.unread}
+                </span>
+              ) : (
+                <span className="tabular-nums text-xs text-[var(--cf-muted)]">
+                  {archivedStats.count}
+                </span>
+              )}
+              <ChevronRight className="h-4 w-4 text-[var(--cf-muted)]" />
+            </div>
+          </button>
+        </div>
       )}
 
       {/* Conversation List */}
@@ -349,40 +531,56 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
         ) : filteredConversations.length === 0 && !searchQuery.trim() ? (
           <EmptyState
             icon={
-              showArchived
+              viewMode === 'archived'
                 ? Archive
-                : filterMode === 'requests'
-                  ? Inbox
-                  : MessageSquarePlus
+                : viewMode === 'locked'
+                  ? Lock
+                  : filterMode === 'favorites'
+                    ? Star
+                    : filterMode === 'requests'
+                      ? Inbox
+                      : MessageSquarePlus
             }
             title={
-              showArchived
+              viewMode === 'archived'
                 ? 'There is nothing here'
-                : filterMode === 'requests'
-                  ? 'No message requests'
-                  : filterMode === 'unread'
-                    ? 'All caught up'
-                    : 'No conversations yet'
+                : viewMode === 'locked'
+                  ? 'No locked chats'
+                  : filterMode === 'favorites'
+                    ? 'No favourite chats yet'
+                    : activeListName
+                      ? `No chats in "${activeListName}"`
+                      : filterMode === 'requests'
+                        ? 'No message requests'
+                        : filterMode === 'unread'
+                          ? 'All caught up'
+                          : 'No conversations yet'
             }
             description={
-              showArchived
+              viewMode === 'archived'
                 ? 'You have no archived conversations right now.'
-                : filterMode === 'requests'
-                  ? 'When someone new wants to message you, their request will appear here until you accept.'
-                  : filterMode === 'unread'
-                    ? 'You have no unread messages in your active conversations.'
-                    : 'Start a direct conversation with a contact or create a group space.'
+                : viewMode === 'locked'
+                  ? 'Use the chat menu to lock private threads behind your PIN.'
+                  : filterMode === 'favorites'
+                    ? 'Open the 3-dot menu on any chat and tap "Add to favourites".'
+                    : activeListName
+                      ? 'Use "Add to list" in any chat menu to organize conversations here.'
+                      : filterMode === 'requests'
+                        ? 'When someone new wants to message you, their request will appear here until you accept.'
+                        : filterMode === 'unread'
+                          ? 'You have no unread messages in your active conversations.'
+                          : 'Start a direct conversation with a contact or create a group space.'
             }
             actionLabel={
-              showArchived
+              viewMode !== 'chats'
                 ? 'Go Back'
                 : filterMode === 'all'
                   ? 'Start a Chat'
                   : undefined
             }
             onAction={
-              showArchived
-                ? () => onToggleShowArchived(false)
+              viewMode !== 'chats'
+                ? () => onChangeViewMode('chats')
                 : filterMode === 'all'
                   ? onNewChat
                   : undefined
@@ -396,13 +594,17 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
               const isPinned = display.myMembership?.is_pinned ?? false;
               const isArchived = display.myMembership?.is_archived ?? false;
               const isMuted = display.myMembership?.is_muted ?? false;
+              const isFavorite = display.myMembership?.is_favorite ?? false;
+              const isLocked = display.myMembership?.is_locked ?? false;
+              const otherUserId = !display.isGroup ? display.otherProfile?.id ?? null : null;
+              const isBlocked = Boolean(otherUserId && blockedUserIds.has(otherUserId));
               const isOnline =
                 !display.isGroup &&
                 !display.isPendingRequest &&
+                !isBlocked &&
                 Boolean(display.otherProfile && onlineUserIds.has(display.otherProfile.id));
               const typingNames = typingByConversation.get(conv.id) ?? [];
-              const canDelete =
-                conv.type === 'direct' || display.isAdmin;
+              const menuIsOpen = openMenu?.id === conv.id;
 
               return (
                 <div
@@ -416,7 +618,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setOpenMenuId(null);
+                      setOpenMenu(null);
                       onSelectConversation(conv.id);
                     }}
                     className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)] rounded-lg"
@@ -430,9 +632,17 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-sm font-semibold text-[var(--cf-ink)]">
-                          {display.title}
-                        </span>
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-sm font-semibold text-[var(--cf-ink)]">
+                            {display.title}
+                          </span>
+                          {isFavorite && (
+                            <Star
+                              aria-label="Favourite"
+                              className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400"
+                            />
+                          )}
+                        </div>
                         <span className="tabular-nums shrink-0 text-[11px] text-[var(--cf-muted)]">
                           {formatConversationDate(conv.last_message_at)}
                         </span>
@@ -440,7 +650,11 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
 
                       <div className="mt-0.5 flex items-center justify-between gap-2">
                         <p className="truncate text-xs text-[var(--cf-muted)]">
-                          {typingNames.length > 0 ? (
+                          {isBlocked ? (
+                            <span className="italic text-[var(--cf-danger)]/85">
+                              Blocked contact
+                            </span>
+                          ) : typingNames.length > 0 ? (
                             <span className="font-medium text-[var(--cf-accent)]">
                               {typingNames.length === 1
                                 ? `${typingNames[0]} is typing...`
@@ -477,7 +691,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                             />
                           )}
                           {!display.isIncomingRequest && conv.unread_count > 0 && (
-                            <span className="tabular-nums flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--cf-accent)] px-1.5 text-[11px] font-semibold text-[#F5F0E5]">
+                            <span className="tabular-nums flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--cf-accent)] px-1.5 text-[11px] font-semibold text-[var(--cf-accent-ink)]">
                               {conv.unread_count > 99 ? '99+' : conv.unread_count}
                             </span>
                           )}
@@ -486,13 +700,17 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                     </div>
                   </button>
 
-                  {/* Context Actions Trigger */}
+                  {/* Context Actions Trigger (All 10 WhatsApp-style Actions) */}
                   <div className="relative shrink-0">
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setOpenMenuId((prev) => (prev === conv.id ? null : conv.id));
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const flipUp = rect.bottom + 370 > window.innerHeight;
+                        setOpenMenu((prev) =>
+                          prev?.id === conv.id ? null : { id: conv.id, flipUp }
+                        );
                       }}
                       aria-label={`Actions for ${display.title}`}
                       className="rounded-md p-1.5 text-[var(--cf-muted)] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)] transition-opacity"
@@ -500,65 +718,194 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                       <MoreVertical className="h-4 w-4" />
                     </button>
 
-                    {openMenuId === conv.id && (
+                    {menuIsOpen && (
                       <div
                         role="menu"
-                        className="absolute right-0 top-8 z-30 w-44 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] py-1 shadow-sm"
+                        onClick={(e) => e.stopPropagation()}
+                        className={`absolute right-0 z-40 max-h-[75vh] w-48 overflow-y-auto rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] py-1 shadow-xl ${
+                          openMenu.flipUp ? 'bottom-8' : 'top-8'
+                        }`}
                       >
+                        {/* 1. Pin chat */}
                         <button
                           type="button"
                           role="menuitem"
                           onClick={() => {
-                            setOpenMenuId(null);
+                            setOpenMenu(null);
                             onTogglePin(conv.id, isPinned);
                           }}
                           className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
                         >
-                          {isPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-                          <span>{isPinned ? 'Unpin thread' : 'Pin thread'}</span>
+                          {isPinned ? (
+                            <PinOff className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
+                          ) : (
+                            <Pin className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
+                          )}
+                          <span>{isPinned ? 'Unpin chat' : 'Pin chat'}</span>
                         </button>
+
+                        {/* 2. Add to favourites */}
                         <button
                           type="button"
                           role="menuitem"
                           onClick={() => {
-                            setOpenMenuId(null);
+                            setOpenMenu(null);
+                            onToggleFavorite(conv.id, isFavorite);
+                          }}
+                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                        >
+                          <Star
+                            className={`h-3.5 w-3.5 ${
+                              isFavorite
+                                ? 'fill-amber-400 text-amber-400'
+                                : 'text-[var(--cf-muted)]'
+                            }`}
+                          />
+                          <span>
+                            {isFavorite ? 'Remove favourite' : 'Add to favourites'}
+                          </span>
+                        </button>
+
+                        {/* 3. Add to list */}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            onOpenAddToList(conv);
+                          }}
+                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                        >
+                          <ListPlus className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
+                          <span>Add to list</span>
+                        </button>
+
+                        {/* 4. Mute */}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenu(null);
                             onToggleMute(conv.id, isMuted);
                           }}
                           className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
                         >
-                          {isMuted ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
-                          <span>{isMuted ? 'Unmute alerts' : 'Mute alerts'}</span>
+                          {isMuted ? (
+                            <Bell className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
+                          ) : (
+                            <BellOff className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
+                          )}
+                          <span>{isMuted ? 'Unmute' : 'Mute'}</span>
                         </button>
+
+                        {/* 5. Archive */}
                         <button
                           type="button"
                           role="menuitem"
                           onClick={() => {
-                            setOpenMenuId(null);
+                            setOpenMenu(null);
                             onToggleArchive(conv.id, isArchived);
                           }}
                           className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
                         >
                           {isArchived ? (
-                            <ArchiveRestore className="h-3.5 w-3.5" />
+                            <ArchiveRestore className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
                           ) : (
-                            <Archive className="h-3.5 w-3.5" />
+                            <Archive className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
                           )}
                           <span>{isArchived ? 'Unarchive' : 'Archive'}</span>
                         </button>
-                        {canDelete && (
+
+                        {/* 6. Lock chat */}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            onToggleLock(conv.id, isLocked);
+                          }}
+                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                        >
+                          {isLocked ? (
+                            <Unlock className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
+                          ) : (
+                            <Lock className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
+                          )}
+                          <span>{isLocked ? 'Unlock chat' : 'Lock chat'}</span>
+                        </button>
+
+                        <div className="my-1 border-t border-[var(--cf-border)]" />
+
+                        {/* 7. Info */}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            onOpenInfo(conv.id);
+                          }}
+                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                        >
+                          <Info className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
+                          <span>Info</span>
+                        </button>
+
+                        <div className="my-1 border-t border-[var(--cf-border)]" />
+
+                        {/* 8. Clear chat */}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            onRequestClearChat(conv);
+                          }}
+                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                        >
+                          <Eraser className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
+                          <span>Clear chat</span>
+                        </button>
+
+                        {/* 9. Block (Direct chats only) */}
+                        {otherUserId && (
                           <button
                             type="button"
                             role="menuitem"
                             onClick={() => {
-                              setOpenMenuId(null);
-                              onRequestDeleteConversation(conv);
+                              setOpenMenu(null);
+                              onToggleBlockUser(otherUserId, display.title, isBlocked);
                             }}
                             className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-danger)] hover:bg-[var(--cf-danger-bg)]"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            <span>{conv.type === 'group' ? 'Delete group' : 'Delete chat'}</span>
+                            <Ban className="h-3.5 w-3.5" />
+                            <span>{isBlocked ? 'Unblock' : 'Block'}</span>
                           </button>
                         )}
+
+                        {/* 10. Delete chat / Delete or Leave group */}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            onRequestDeleteConversation(conv);
+                          }}
+                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-[var(--cf-danger)] hover:bg-[var(--cf-danger-bg)]"
+                        >
+                          {conv.type === 'group' && !display.isAdmin ? (
+                            <>
+                              <LogOut className="h-3.5 w-3.5" />
+                              <span>Exit group</span>
+                            </>
+                          ) : (
+                            <>
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>
+                                {conv.type === 'group' ? 'Delete group' : 'Delete chat'}
+                              </span>
+                            </>
+                          )}
+                        </button>
                       </div>
                     )}
                   </div>
@@ -579,13 +926,13 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                 <span className="text-[11px] text-[var(--cf-muted)]">Searching...</span>
               )}
             </div>
-            {!searchingMessages && messageSearchResults.length === 0 ? (
+            {!searchingMessages && visibleMessageSearchResults.length === 0 ? (
               <p className="text-xs text-[var(--cf-muted)]">
                 No message text matched &ldquo;{searchQuery.trim()}&rdquo;.
               </p>
             ) : (
               <div className="space-y-1.5">
-                {messageSearchResults.map((msg) => {
+                {visibleMessageSearchResults.map((msg) => {
                   const conv = conversationMap.get(msg.conversation_id);
                   const convTitle = conv
                     ? getConversationDisplay(conv, currentUserId, contactsMap).title

@@ -16,6 +16,7 @@ import { storageService } from '../../services/storageService';
 import { Avatar } from '../ui/Avatar';
 import { CameraCaptureModal } from '../modals/CameraCaptureModal';
 import { SettingsPane } from './SettingsPane';
+import type { UserBlock } from '../../types/chat';
 
 interface ProfilePaneProps {
   initialSection?: 'profile' | 'settings';
@@ -23,6 +24,9 @@ interface ProfilePaneProps {
   onOpenShareHandle: () => void;
   onOpenArchived?: () => void;
   onRefreshConversations?: () => Promise<void>;
+  blockedUsers?: UserBlock[];
+  onUnblockUser?: (blockedId: string, name: string) => Promise<void>;
+  onOpenChangeLockPin?: () => void;
 }
 
 export const ProfilePane: React.FC<ProfilePaneProps> = ({
@@ -31,6 +35,9 @@ export const ProfilePane: React.FC<ProfilePaneProps> = ({
   onOpenShareHandle,
   onOpenArchived,
   onRefreshConversations,
+  blockedUsers = [],
+  onUnblockUser,
+  onOpenChangeLockPin,
 }) => {
   const {
     user,
@@ -295,6 +302,9 @@ export const ProfilePane: React.FC<ProfilePaneProps> = ({
             onOpenShareHandle={onOpenShareHandle}
             onOpenArchived={onOpenArchived}
             onRefreshConversations={onRefreshConversations}
+            blockedUsers={blockedUsers}
+            onUnblockUser={onUnblockUser}
+            onOpenChangeLockPin={onOpenChangeLockPin}
             embedded
           />
         </div>
