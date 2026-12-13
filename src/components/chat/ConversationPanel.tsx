@@ -9,7 +9,6 @@ import {
   ChevronUp,
   Clock,
   Inbox,
-  Info,
   MessageSquare,
   Phone,
   Search,
@@ -347,7 +346,9 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
           <button
             type="button"
             onClick={onToggleInfo}
-            className="flex min-w-0 items-center gap-3 text-left rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
+            aria-expanded={infoOpen}
+            title={display.isGroup ? 'Group details' : 'Contact details'}
+            className="flex min-w-0 items-center gap-3 text-left rounded-lg px-1.5 py-1 -mx-1.5 hover:bg-[var(--cf-surface)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
           >
             <Avatar
               name={display.title}
@@ -430,20 +431,6 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
             ) : (
               <Bell className="h-4 w-4" />
             )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleInfo}
-            aria-label={infoOpen ? 'Close details panel' : 'Open details panel'}
-            title="Conversation details"
-            className={`rounded-lg p-2 transition-colors ${
-              infoOpen
-                ? 'bg-[var(--cf-accent)] text-[#F5F0E5]'
-                : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]'
-            }`}
-          >
-            <Info className="h-4 w-4" />
           </button>
         </div>
       </header>
