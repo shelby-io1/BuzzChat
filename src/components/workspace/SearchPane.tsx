@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Camera,
   Clock,
   Inbox,
   Lock,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import { contactService } from '../../services/contactService';
 import { Avatar } from '../ui/Avatar';
+import { QrScannerModal } from '../modals/QrScannerModal';
 import type { Conversation, Profile } from '../../types/chat';
 
 interface SearchPaneProps {
@@ -38,6 +40,7 @@ export const SearchPane: React.FC<SearchPaneProps> = ({
   const [results, setResults] = useState<Profile[]>([]);
   const [searching, setSearching] = useState(false);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   useEffect(() => {
     if (initialQuery) {
@@ -114,28 +117,39 @@ export const SearchPane: React.FC<SearchPaneProps> = ({
         </div>
       </div>
 
-      {/* Search Bar */}
+      {/* Search Bar + Quick Scan QR Button */}
       <div className="border-b border-[var(--cf-border)] px-4 py-3">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cf-muted)]" />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Enter exact @username or name..."
-            aria-label="Search people by username or name"
-            className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] py-2 pl-9 pr-8 text-sm text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--cf-accent)]"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Clear search"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--cf-muted)] hover:text-[var(--cf-ink)]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cf-muted)]" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Enter exact @username or name..."
+              aria-label="Search people by username or name"
+              className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] py-2 pl-9 pr-8 text-sm text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--cf-accent)]"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--cf-muted)] hover:text-[var(--cf-ink)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setScannerOpen(true)}
+            title="Scan QR code"
+            aria-label="Scan QR code"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-accent)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+          >
+            <Camera className="h-4 w-4" />
+          </button>
         </div>
       </div>
 
@@ -154,6 +168,26 @@ export const SearchPane: React.FC<SearchPaneProps> = ({
                 name search in Privacy settings.
               </p>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setScannerOpen(true)}
+              className="flex w-full items-center justify-between gap-3 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-4 text-left hover:bg-[var(--cf-surface-hover)] transition-colors"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]">
+                  <Camera className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[var(--cf-ink)]">
+                    Scan a QR code
+                  </p>
+                  <p className="text-xs text-[var(--cf-muted)]">
+                    Use your camera or upload a QR photo to find someone instantly
+                  </p>
+                </div>
+              </div>
+            </button>
 
             <button
               type="button"
@@ -289,6 +323,14 @@ export const SearchPane: React.FC<SearchPaneProps> = ({
           </div>
         )}
       </div>
+
+      {/* Live Camera & Gallery QR Code Scanner */}
+      <QrScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onDetected={(username) => setSearchQuery(username)}
+        onSwitchToMyQr={onOpenShareHandle}
+      />
     </div>
   );
 };
