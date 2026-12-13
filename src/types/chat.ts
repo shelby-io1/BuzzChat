@@ -106,6 +106,44 @@ export interface MessageReaction {
   created_at: string;
 }
 
+export interface PollOption {
+  id: string;
+  poll_id: string;
+  label: string;
+  position: number;
+}
+
+export interface PollVote {
+  id: string;
+  poll_id: string;
+  option_id: string;
+  user_id: string;
+  created_at: string;
+  voter?: Profile;
+}
+
+export interface Poll {
+  id: string;
+  message_id: string;
+  conversation_id: string;
+  created_by: string;
+  question: string;
+  allow_multiple: boolean;
+  is_closed: boolean;
+  created_at: string;
+  options: PollOption[];
+  votes: PollVote[];
+}
+
+export interface PinnedMessage {
+  conversation_id: string;
+  message_id: string;
+  pinned_by: string;
+  pinned_at: string;
+  message?: Message;
+  pinned_by_profile?: Profile;
+}
+
 export interface Message {
   id: string;
   conversation_id: string;
@@ -113,6 +151,7 @@ export interface Message {
   reply_to_id: string | null;
   content: string;
   message_type: MessageType;
+  is_forwarded?: boolean;
   edited_at: string | null;
   deleted_at: string | null;
   created_at: string;
@@ -121,6 +160,7 @@ export interface Message {
   attachments?: Attachment[];
   receipts?: MessageReceipt[];
   reactions?: MessageReaction[];
+  poll?: Poll | null;
   optimistic_status?: 'sending' | 'failed';
 }
 

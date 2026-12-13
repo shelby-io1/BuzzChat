@@ -24,6 +24,7 @@ import { InfoDrawer } from '../components/chat/InfoDrawer';
 import { CallModal } from '../components/modals/CallModal';
 import { ChatListsModal } from '../components/modals/ChatListsModal';
 import { ChatLockPinModal } from '../components/modals/ChatLockPinModal';
+import { ForwardMessageModal } from '../components/modals/ForwardMessageModal';
 import { MediaLightbox } from '../components/modals/MediaLightbox';
 import { NewChatModal } from '../components/modals/NewChatModal';
 import { NewGroupModal } from '../components/modals/NewGroupModal';
@@ -32,6 +33,7 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { BuzzChatMark } from '../components/ui/BuzzChatLogo';
 import { useWebRTCCall, type CallLogEvent, type CallPeer } from '../hooks/useWebRTCCall';
 import { encodeCallLogMessage, formatCallLogPreview } from '../utils/callHelpers';
+import { parsePollMessageMarker } from '../utils/pollHelpers';
 import { getConversationDisplay } from '../utils/conversationHelpers';
 import type {
   Attachment,
@@ -42,6 +44,9 @@ import type {
   Message,
   MessageReaction,
   MessageReceipt,
+  PinnedMessage,
+  Poll,
+  PollVote,
   Profile,
   RailTab,
   UserBlock,
@@ -92,6 +97,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [pinnedMessages, setPinnedMessages] = useState<PinnedMessage[]>([]);
+  const [messageToForward, setMessageToForward] = useState<Message | null>(null);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [loadedConversationId, setLoadedConversationId] = useState<string | null>(null);
   const [unreadDividerInfo, setUnreadDividerInfo] = useState<{
@@ -579,6 +586,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 
     if (!activeConversationId || !currentUserId) {
       setMessages([]);
+      setPinnedMessages([]);
       setDrawerAttachments([]);
       setLoadedConversationId(null);
       setUnreadDividerInfo(null);
@@ -589,6 +597,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     setLoadedConversationId(null);
     setUnreadDividerInfo(null);
     setMessages([]);
+    setPinnedMessages([]);
     try {
       const preConv = conversationsRef.current.find(
         (c) => c.id === activeConversationId
@@ -597,9 +606,10 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         preConv?.members.find((m) => m.user_id === currentUserId)?.cleared_at ??
         null;
 
-      const [msgs, atts] = await Promise.all([
+      const [msgs, atts, pins] = await Promise.all([
         messageService.listMessages(activeConversationId, currentUserId, 100, clearedAt),
         messageService.listConversationAttachments(activeConversationId, clearedAt),
+        messageService.listPinnedMessages(activeConversationId),
       ]);
       if (threadLoadSeqRef.current !== seq) return;
 
@@ -634,6 +644,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       }
 
       setMessages(msgs);
+      setPinnedMessages(pins);
       setDrawerAttachments(atts);
       setLoadedConversationId(activeConversationId);
 
@@ -758,6 +769,17 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 return [...fresh, ...prev];
               });
             }, 450);
+          } else if (parsePollMessageMarker(hydrated.content) && !hydrated.poll) {
+            // Poll + poll_options rows are inserted right after the message row; re-fetch briefly
+            window.setTimeout(async () => {
+              const refreshed = await messageService.fetchMessageById(hydrated.id);
+              if (!refreshed?.poll) return;
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === refreshed.id ? { ...m, poll: refreshed.poll } : m
+                )
+              );
+            }, 450);
           }
 
           const currentConv = conversationsRef.current.find(
@@ -798,6 +820,11 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 : m
             )
           );
+          if (updated.deleted_at) {
+            setPinnedMessages((prev) =>
+              prev.filter((p) => p.message_id !== updated.id)
+            );
+          }
         }
       )
       .on(
@@ -820,9 +847,116 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   : m
               )
           );
+          setPinnedMessages((prev) =>
+            prev.filter((p) => p.message_id !== deleted.id)
+          );
           setDrawerAttachments((prev) =>
             prev.filter((att) => att.message_id !== deleted.id)
           );
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'pinned_messages',
+          filter: `conversation_id=eq.${activeConversationId}`,
+        },
+        () => {
+          void messageService
+            .listPinnedMessages(activeConversationId)
+            .then((pins) => setPinnedMessages(pins))
+            .catch(() => undefined);
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'polls',
+          filter: `conversation_id=eq.${activeConversationId}`,
+        },
+        (payload) => {
+          const updatedPoll = payload.new as Partial<Poll>;
+          if (!updatedPoll?.id) return;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.poll && m.poll.id === updatedPoll.id
+                ? {
+                    ...m,
+                    poll: {
+                      ...m.poll,
+                      is_closed: Boolean(updatedPoll.is_closed),
+                    },
+                  }
+                : m
+            )
+          );
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'poll_votes' },
+        (payload) => {
+          if (payload.eventType === 'INSERT') {
+            const vote = payload.new as PollVote;
+            if (!vote?.poll_id || !vote?.option_id) return;
+            const conv = conversationsRef.current.find(
+              (c) => c.id === activeConversationId
+            );
+            const voterProfile =
+              conv?.members.find((mem) => mem.user_id === vote.user_id)?.profile;
+            const enrichedVote: PollVote = {
+              ...vote,
+              voter: voterProfile,
+            };
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (!m.poll || m.poll.id !== vote.poll_id) return m;
+                const exists = m.poll.votes.some(
+                  (v) =>
+                    v.id === vote.id ||
+                    (v.option_id === vote.option_id && v.user_id === vote.user_id)
+                );
+                if (exists) return m;
+                return {
+                  ...m,
+                  poll: {
+                    ...m.poll,
+                    votes: [...m.poll.votes, enrichedVote],
+                  },
+                };
+              })
+            );
+          } else if (payload.eventType === 'DELETE') {
+            const removed = payload.old as Partial<PollVote>;
+            if (!removed?.id && !removed?.poll_id) return;
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (!m.poll) return m;
+                if (removed.poll_id && m.poll.id !== removed.poll_id) return m;
+                const filtered = m.poll.votes.filter((v) => {
+                  if (removed.id && v.id === removed.id) return false;
+                  if (
+                    removed.option_id &&
+                    removed.user_id &&
+                    v.option_id === removed.option_id &&
+                    v.user_id === removed.user_id
+                  ) {
+                    return false;
+                  }
+                  return true;
+                });
+                if (filtered.length === m.poll.votes.length) return m;
+                return {
+                  ...m,
+                  poll: { ...m.poll, votes: filtered },
+                };
+              })
+            );
+          }
         }
       )
       .on(
@@ -1196,6 +1330,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 : m
             )
         );
+        setPinnedMessages((prev) =>
+          prev.filter((p) => p.message_id !== messageId)
+        );
         setDrawerAttachments((prev) =>
           prev.filter((att) => att.message_id !== messageId)
         );
@@ -1209,11 +1346,175 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               : m
           )
         );
+        setPinnedMessages((prev) =>
+          prev.filter((p) => p.message_id !== messageId)
+        );
         showToast('Message deleted for everyone.', 'info');
       }
     } catch (err: unknown) {
       showToast(
         err instanceof Error ? err.message : 'Could not delete message.',
+        'error'
+      );
+    }
+  };
+
+  const handleTogglePinMessage = async (
+    messageId: string,
+    currentlyPinned: boolean
+  ) => {
+    if (!activeConversationId || !currentUserId) return;
+    try {
+      if (currentlyPinned) {
+        await messageService.unpinMessage(activeConversationId, messageId);
+        setPinnedMessages((prev) => prev.filter((p) => p.message_id !== messageId));
+        showToast('Message unpinned.', 'info');
+      } else {
+        await messageService.pinMessage(activeConversationId, messageId, currentUserId);
+        const refreshed = await messageService.listPinnedMessages(activeConversationId);
+        setPinnedMessages(refreshed);
+        showToast('Message pinned to conversation.', 'success');
+      }
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to update pinned message.',
+        'error'
+      );
+    }
+  };
+
+  const handleConfirmForward = async (targetConversationIds: string[]) => {
+    if (!messageToForward || !currentUserId || targetConversationIds.length === 0) return;
+    try {
+      const forwarded = await messageService.forwardMessage({
+        sourceMessage: messageToForward,
+        targetConversationIds,
+        senderId: currentUserId,
+      });
+
+      if (activeConversationId) {
+        const forCurrent = forwarded.filter(
+          (m) => m.conversation_id === activeConversationId
+        );
+        if (forCurrent.length > 0) {
+          setMessages((prev) => {
+            const existing = new Set(prev.map((m) => m.id));
+            const fresh = forCurrent.filter((m) => !existing.has(m.id));
+            return fresh.length > 0 ? [...prev, ...fresh] : prev;
+          });
+        }
+      }
+      void loadConversations();
+      showToast(
+        `Forwarded to ${targetConversationIds.length} ${
+          targetConversationIds.length === 1 ? 'chat' : 'chats'
+        }.`,
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to forward message.',
+        'error'
+      );
+      throw err;
+    }
+  };
+
+  const handleCreatePoll = async (params: {
+    question: string;
+    options: string[];
+    allowMultiple: boolean;
+    replyToId: string | null;
+  }) => {
+    if (!activeConversationId || !currentUserId) return;
+    const replyTarget = params.replyToId
+      ? messages.find((m) => m.id === params.replyToId) ?? null
+      : null;
+
+    const saved = await messageService.createPollMessage({
+      conversationId: activeConversationId,
+      senderId: currentUserId,
+      question: params.question,
+      options: params.options,
+      allowMultiple: params.allowMultiple,
+      replyToId: params.replyToId,
+    });
+
+    setUnreadDividerInfo(null);
+    setMessages((prev) => {
+      const exists = prev.some((m) => m.id === saved.id);
+      const withReply: Message = { ...saved, reply_to: replyTarget };
+      if (exists) {
+        return prev.map((m) => (m.id === saved.id ? withReply : m));
+      }
+      return [...prev, withReply];
+    });
+    void loadConversations();
+  };
+
+  const handleVotePoll = async (params: {
+    pollId: string;
+    optionId: string;
+    allowMultiple: boolean;
+    alreadyVoted: boolean;
+  }) => {
+    if (!currentUserId) return;
+    try {
+      const savedVote = await messageService.votePoll({
+        ...params,
+        userId: currentUserId,
+      });
+
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (!m.poll || m.poll.id !== params.pollId) return m;
+          let nextVotes = m.poll.votes;
+          if (params.alreadyVoted) {
+            nextVotes = nextVotes.filter(
+              (v) => !(v.option_id === params.optionId && v.user_id === currentUserId)
+            );
+          } else {
+            if (!params.allowMultiple) {
+              nextVotes = nextVotes.filter((v) => v.user_id !== currentUserId);
+            }
+            if (savedVote) {
+              const alreadyPresent = nextVotes.some((v) => v.id === savedVote.id);
+              if (!alreadyPresent) {
+                nextVotes = [
+                  ...nextVotes,
+                  { ...savedVote, voter: savedVote.voter ?? profile ?? undefined },
+                ];
+              }
+            }
+          }
+          return {
+            ...m,
+            poll: { ...m.poll, votes: nextVotes },
+          };
+        })
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to submit vote.',
+        'error'
+      );
+    }
+  };
+
+  const handleClosePoll = async (pollId: string) => {
+    try {
+      await messageService.closePoll(pollId);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.poll && m.poll.id === pollId
+            ? { ...m, poll: { ...m.poll, is_closed: true } }
+            : m
+        )
+      );
+      showToast('Poll closed.', 'info');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to close poll.',
         'error'
       );
     }
@@ -1829,11 +2130,13 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             <ConversationPanel
               conversation={activeConversation}
               messages={messages}
+              pinnedMessages={pinnedMessages}
               loadingMessages={loadingMessages}
               isThreadLoaded={loadedConversationId === activeConversation.id && !loadingMessages}
               unreadDividerInfo={unreadDividerInfo}
               contactsMap={contactsMap}
               currentUserId={currentUserId}
+              currentUserUsername={profile?.username}
               onlineUserIds={onlineUserIds}
               typingNames={activeTypingNames}
               enterToSend={settings?.enter_to_send ?? true}
@@ -1852,6 +2155,11 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               }
               onTyping={handleTyping}
               onSendMessage={handleSendMessage}
+              onCreatePoll={handleCreatePoll}
+              onVotePoll={handleVotePoll}
+              onClosePoll={handleClosePoll}
+              onTogglePinMessage={handleTogglePinMessage}
+              onRequestForward={setMessageToForward}
               onEditMessage={handleEditMessage}
               onDeleteMessageForMe={handleDeleteMessageForMe}
               onDeleteMessageForEveryone={handleDeleteMessageForEveryone}
@@ -1995,6 +2303,17 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         attachment={lightboxState?.attachment ?? null}
         senderName={lightboxState?.senderName}
         onClose={() => setLightboxState(null)}
+      />
+
+      <ForwardMessageModal
+        open={Boolean(messageToForward)}
+        message={messageToForward}
+        conversations={conversations}
+        contactsMap={contactsMap}
+        currentUserId={currentUserId}
+        blockedUserIds={blockedUserIds}
+        onClose={() => setMessageToForward(null)}
+        onConfirmForward={handleConfirmForward}
       />
 
       <ShareHandleModal

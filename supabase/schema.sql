@@ -135,10 +135,14 @@ create table if not exists public.messages (
   reply_to_id uuid references public.messages(id) on delete set null,
   content text not null default '',
   message_type text not null default 'text' check (message_type in ('text', 'image', 'document')),
+  is_forwarded boolean not null default false,
   edited_at timestamptz,
   deleted_at timestamptz,
   created_at timestamptz not null default now()
 );
+
+alter table public.messages
+  add column if not exists is_forwarded boolean not null default false;
 
 create index if not exists idx_messages_conv_created on public.messages (conversation_id, created_at desc);
 create index if not exists idx_messages_content_trgm on public.messages using gin (content gin_trgm_ops);
@@ -1453,6 +1457,190 @@ create policy "attachments_insert_member"
 do $$
 begin
   alter publication supabase_realtime add table public.messages;
+exception when duplicate_object then null;
+end $$;
+
+-- PINNED MESSAGES & POLLS (Pinning + Interactive Polls & Voting)
+create table if not exists public.pinned_messages (
+  conversation_id uuid not null references public.conversations(id) on delete cascade,
+  message_id uuid not null references public.messages(id) on delete cascade,
+  pinned_by uuid not null references public.profiles(id) on delete cascade,
+  pinned_at timestamptz not null default now(),
+  primary key (conversation_id, message_id)
+);
+
+create index if not exists idx_pinned_messages_conv
+  on public.pinned_messages (conversation_id, pinned_at desc);
+
+alter table public.pinned_messages enable row level security;
+alter table public.pinned_messages replica identity full;
+
+drop policy if exists "pinned_messages_select_member" on public.pinned_messages;
+create policy "pinned_messages_select_member"
+  on public.pinned_messages for select
+  to authenticated
+  using (public.is_conversation_member(conversation_id, auth.uid()));
+
+drop policy if exists "pinned_messages_insert_member" on public.pinned_messages;
+create policy "pinned_messages_insert_member"
+  on public.pinned_messages for insert
+  to authenticated
+  with check (
+    pinned_by = auth.uid()
+    and public.is_conversation_member(conversation_id, auth.uid())
+  );
+
+drop policy if exists "pinned_messages_delete_member" on public.pinned_messages;
+create policy "pinned_messages_delete_member"
+  on public.pinned_messages for delete
+  to authenticated
+  using (public.is_conversation_member(conversation_id, auth.uid()));
+
+create table if not exists public.polls (
+  id uuid primary key default gen_random_uuid(),
+  message_id uuid unique not null references public.messages(id) on delete cascade,
+  conversation_id uuid not null references public.conversations(id) on delete cascade,
+  created_by uuid not null references public.profiles(id) on delete cascade,
+  question text not null check (char_length(trim(question)) >= 1 and char_length(question) <= 240),
+  allow_multiple boolean not null default false,
+  is_closed boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_polls_conversation on public.polls (conversation_id);
+create index if not exists idx_polls_message on public.polls (message_id);
+
+create table if not exists public.poll_options (
+  id uuid primary key default gen_random_uuid(),
+  poll_id uuid not null references public.polls(id) on delete cascade,
+  label text not null check (char_length(trim(label)) >= 1 and char_length(label) <= 120),
+  position int not null default 0
+);
+
+create index if not exists idx_poll_options_poll on public.poll_options (poll_id, position asc);
+
+create table if not exists public.poll_votes (
+  id uuid primary key default gen_random_uuid(),
+  poll_id uuid not null references public.polls(id) on delete cascade,
+  option_id uuid not null references public.poll_options(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  constraint unique_poll_option_user unique (poll_id, option_id, user_id)
+);
+
+create index if not exists idx_poll_votes_poll on public.poll_votes (poll_id);
+create index if not exists idx_poll_votes_option on public.poll_votes (option_id);
+
+alter table public.polls enable row level security;
+alter table public.poll_options enable row level security;
+alter table public.poll_votes enable row level security;
+alter table public.polls replica identity full;
+alter table public.poll_votes replica identity full;
+
+drop policy if exists "polls_select_member" on public.polls;
+create policy "polls_select_member"
+  on public.polls for select
+  to authenticated
+  using (public.is_conversation_member(conversation_id, auth.uid()));
+
+drop policy if exists "polls_insert_member" on public.polls;
+create policy "polls_insert_member"
+  on public.polls for insert
+  to authenticated
+  with check (
+    created_by = auth.uid()
+    and public.is_conversation_member(conversation_id, auth.uid())
+  );
+
+drop policy if exists "polls_update_creator" on public.polls;
+create policy "polls_update_creator"
+  on public.polls for update
+  to authenticated
+  using (
+    created_by = auth.uid()
+    or public.is_conversation_admin(conversation_id, auth.uid())
+  )
+  with check (
+    created_by = auth.uid()
+    or public.is_conversation_admin(conversation_id, auth.uid())
+  );
+
+drop policy if exists "poll_options_select_member" on public.poll_options;
+create policy "poll_options_select_member"
+  on public.poll_options for select
+  to authenticated
+  using (
+    exists (
+      select 1 from public.polls p
+      where p.id = poll_id
+        and public.is_conversation_member(p.conversation_id, auth.uid())
+    )
+  );
+
+drop policy if exists "poll_options_insert_creator" on public.poll_options;
+create policy "poll_options_insert_creator"
+  on public.poll_options for insert
+  to authenticated
+  with check (
+    exists (
+      select 1 from public.polls p
+      where p.id = poll_id
+        and p.created_by = auth.uid()
+    )
+  );
+
+drop policy if exists "poll_votes_select_member" on public.poll_votes;
+create policy "poll_votes_select_member"
+  on public.poll_votes for select
+  to authenticated
+  using (
+    exists (
+      select 1 from public.polls p
+      where p.id = poll_id
+        and public.is_conversation_member(p.conversation_id, auth.uid())
+    )
+  );
+
+drop policy if exists "poll_votes_insert_member" on public.poll_votes;
+create policy "poll_votes_insert_member"
+  on public.poll_votes for insert
+  to authenticated
+  with check (
+    user_id = auth.uid()
+    and exists (
+      select 1 from public.polls p
+      where p.id = poll_id
+        and p.is_closed = false
+        and public.is_conversation_member(p.conversation_id, auth.uid())
+    )
+  );
+
+drop policy if exists "poll_votes_delete_own" on public.poll_votes;
+create policy "poll_votes_delete_own"
+  on public.poll_votes for delete
+  to authenticated
+  using (
+    user_id = auth.uid()
+    and exists (
+      select 1 from public.polls p
+      where p.id = poll_id
+        and p.is_closed = false
+    )
+  );
+
+do $$
+begin
+  alter publication supabase_realtime add table public.pinned_messages;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.polls;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.poll_votes;
 exception when duplicate_object then null;
 end $$;
 do $$

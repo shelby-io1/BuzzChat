@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   Check,
   CheckCheck,
   Download,
   FileText,
+  Forward,
   Pencil,
   Phone,
   PhoneOff,
+  Pin,
   Reply,
   SmilePlus,
   Trash2,
@@ -19,6 +22,7 @@ import {
   formatCallLogPreview,
   parseCallLogMessage,
 } from '../../utils/callHelpers';
+import { parsePollMessageMarker } from '../../utils/pollHelpers';
 import { storageService } from '../../services/storageService';
 import {
   isAudioAttachment,
@@ -26,6 +30,7 @@ import {
   parseVoiceMessageMarker,
 } from '../../utils/voiceHelpers';
 import { VoiceMessagePlayer } from './VoiceMessagePlayer';
+import { PollCard } from './PollCard';
 import type { Attachment, Message, MessageReaction } from '../../types/chat';
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '🙏', '🎉'];
@@ -41,7 +46,68 @@ function isVideoAttachment(att: Attachment): boolean {
   );
 }
 
-function renderMessageWithLinks(text: string, isOwn: boolean): React.ReactNode[] {
+const MENTION_REGEX = /(^|[^a-zA-Z0-9_])(@(?:everyone|admins|[a-zA-Z0-9_]{2,32}))\b/gi;
+
+function renderTextWithMentions(
+  segment: string,
+  keyPrefix: string,
+  isOwn: boolean,
+  currentUserUsername?: string,
+  isCurrentUserGroupAdmin?: boolean
+): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  let lastIdx = 0;
+  MENTION_REGEX.lastIndex = 0;
+
+  let match: RegExpExecArray | null;
+  while ((match = MENTION_REGEX.exec(segment)) !== null) {
+    const leading = match[1] ?? '';
+    const token = match[2];
+    const tokenStart = match.index + leading.length;
+
+    if (tokenStart > lastIdx) {
+      nodes.push(segment.slice(lastIdx, tokenStart));
+    }
+
+    const lowerHandle = token.slice(1).toLowerCase();
+    const targetsMe =
+      lowerHandle === 'everyone' ||
+      (lowerHandle === 'admins' && Boolean(isCurrentUserGroupAdmin)) ||
+      (Boolean(currentUserUsername) &&
+        lowerHandle === currentUserUsername!.toLowerCase());
+
+    nodes.push(
+      <span
+        key={`${keyPrefix}-m-${tokenStart}`}
+        className={`inline-block rounded px-1 py-[1px] font-semibold ${
+          targetsMe
+            ? isOwn
+              ? 'bg-[var(--cf-bubble-out-ink)]/22 text-[var(--cf-bubble-out-ink)]'
+              : 'bg-[var(--cf-accent)]/20 text-[var(--cf-accent)]'
+            : isOwn
+              ? 'bg-[var(--cf-bubble-out-ink)]/14 text-[var(--cf-bubble-out-ink)]'
+              : 'bg-[var(--cf-accent)]/12 text-[var(--cf-accent)]'
+        }`}
+      >
+        {token}
+      </span>
+    );
+
+    lastIdx = tokenStart + token.length;
+  }
+
+  if (lastIdx < segment.length) {
+    nodes.push(segment.slice(lastIdx));
+  }
+  return nodes.length > 0 ? nodes : [segment];
+}
+
+function renderMessageWithLinks(
+  text: string,
+  isOwn: boolean,
+  currentUserUsername?: string,
+  isCurrentUserGroupAdmin?: boolean
+): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
   let lastIndex = 0;
   URL_REGEX.lastIndex = 0;
@@ -50,7 +116,15 @@ function renderMessageWithLinks(text: string, isOwn: boolean): React.ReactNode[]
   while ((match = URL_REGEX.exec(text)) !== null) {
     const start = match.index;
     if (start > lastIndex) {
-      parts.push(text.slice(lastIndex, start));
+      parts.push(
+        ...renderTextWithMentions(
+          text.slice(lastIndex, start),
+          `seg-${lastIndex}`,
+          isOwn,
+          currentUserUsername,
+          isCurrentUserGroupAdmin
+        )
+      );
     }
 
     let raw = match[0];
@@ -103,7 +177,15 @@ function renderMessageWithLinks(text: string, isOwn: boolean): React.ReactNode[]
   }
 
   if (lastIndex < text.length) {
-    parts.push(text.slice(lastIndex));
+    parts.push(
+      ...renderTextWithMentions(
+        text.slice(lastIndex),
+        `seg-${lastIndex}`,
+        isOwn,
+        currentUserUsername,
+        isCurrentUserGroupAdmin
+      )
+    );
   }
 
   return parts.length > 0 ? parts : [text];
@@ -113,14 +195,26 @@ interface MessageBubbleProps {
   message: Message;
   isOwn: boolean;
   isGroup: boolean;
+  isPinned?: boolean;
   highlighted: boolean;
   currentUserId: string;
+  currentUserUsername?: string;
+  isCurrentUserGroupAdmin?: boolean;
   otherMemberIds: string[];
   showReadReceipts: boolean;
   onReply: (message: Message) => void;
   onEdit: (messageId: string, nextContent: string) => Promise<void>;
   onRequestDelete: (message: Message) => void;
   onToggleReaction: (messageId: string, emoji: string, alreadyReacted: boolean) => void;
+  onTogglePin?: (messageId: string, currentlyPinned: boolean) => void;
+  onForward?: (message: Message) => void;
+  onVotePoll?: (params: {
+    pollId: string;
+    optionId: string;
+    allowMultiple: boolean;
+    alreadyVoted: boolean;
+  }) => Promise<void>;
+  onClosePoll?: (pollId: string) => Promise<void>;
   onOpenAttachment: (attachment: Attachment, message: Message) => void;
   onJumpToMessage: (messageId: string) => void;
   onCallBack?: (callType: 'audio' | 'video') => void;
@@ -130,14 +224,21 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   message,
   isOwn,
   isGroup,
+  isPinned = false,
   highlighted,
   currentUserId,
+  currentUserUsername,
+  isCurrentUserGroupAdmin = false,
   otherMemberIds,
   showReadReceipts,
   onReply,
   onEdit,
   onRequestDelete,
   onToggleReaction,
+  onTogglePin,
+  onForward,
+  onVotePoll,
+  onClosePoll,
   onOpenAttachment,
   onJumpToMessage,
   onCallBack,
@@ -169,10 +270,15 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     () => (isDeleted ? null : parseVoiceMessageMarker(message.content)),
     [isDeleted, message.content]
   );
+  const pollMarker = useMemo(
+    () => (isDeleted ? null : parsePollMessageMarker(message.content)),
+    [isDeleted, message.content]
+  );
   const hasAudioAttachment = useMemo(
     () => Boolean(message.attachments?.some((att) => isAudioAttachment(att))),
     [message.attachments]
   );
+  const isPollMessage = Boolean(message.poll || pollMarker);
 
   const groupedReactions = useMemo(() => {
     // Enforce at most 1 reaction per user (keep the newest if older rows exist)
@@ -354,6 +460,18 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               : 'border-[var(--cf-border)] bg-[var(--cf-bubble-in)] text-[var(--cf-bubble-in-ink)]'
           }`}
         >
+          {/* Forwarded Badge */}
+          {!isDeleted && message.is_forwarded && (
+            <div
+              className={`mb-1 flex items-center gap-1 text-[11px] italic ${
+                isOwn ? 'text-[var(--cf-bubble-out-ink)]/75' : 'text-[var(--cf-muted)]'
+              }`}
+            >
+              <Forward className="h-3 w-3 shrink-0" />
+              <span>Forwarded</span>
+            </div>
+          )}
+
           {/* Group Sender Name */}
           {!isOwn && isGroup && message.sender && (
             <p className="mb-1 text-xs font-semibold text-[var(--cf-accent)] dark:text-[#9BB48D]">
@@ -582,13 +700,38 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 />
               )}
 
+              {/* Interactive Poll Card */}
+              {message.poll && onVotePoll && onClosePoll ? (
+                <PollCard
+                  poll={message.poll}
+                  currentUserId={currentUserId}
+                  isOwn={isOwn}
+                  canClose={
+                    message.poll.created_by === currentUserId ||
+                    isCurrentUserGroupAdmin
+                  }
+                  onVote={onVotePoll}
+                  onClosePoll={onClosePoll}
+                />
+              ) : pollMarker ? (
+                <div className="flex items-center gap-2 py-1 text-xs opacity-80">
+                  <BarChart3 className="h-4 w-4 shrink-0" />
+                  <span>Loading poll: {pollMarker.question}</span>
+                </div>
+              ) : null}
+
               {/* Message Text */}
-              {message.content && !voiceMarker && (
+              {message.content && !voiceMarker && !isPollMessage && (
                 <p
                   style={{ fontSize: 'var(--cf-msg-font-size, 14.5px)' }}
                   className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed"
                 >
-                  {renderMessageWithLinks(message.content, isOwn)}
+                  {renderMessageWithLinks(
+                    message.content,
+                    isOwn,
+                    currentUserUsername,
+                    isCurrentUserGroupAdmin
+                  )}
                 </p>
               )}
             </>
@@ -600,6 +743,11 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               isOwn ? 'text-[var(--cf-bubble-out-ink)]/75' : 'text-[var(--cf-muted)]'
             }`}
           >
+            {isPinned && !isDeleted && (
+              <span title="Pinned message" className="inline-flex items-center">
+                <Pin className="h-3 w-3 opacity-80" />
+              </span>
+            )}
             {message.edited_at && !isDeleted && <span>Edited</span>}
             <span>{formatMessageTime(message.created_at)}</span>
             {receiptState === 'sending' && <span className="opacity-70">Sending</span>}
@@ -650,7 +798,37 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 >
                   <Reply className="h-3.5 w-3.5" />
                 </button>
-                {isOwn && message.message_type === 'text' && !voiceMarker && !hasAudioAttachment && (
+                {onForward && (
+                  <button
+                    type="button"
+                    onClick={() => onForward(message)}
+                    aria-label="Forward message"
+                    title="Forward"
+                    className="rounded-md p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+                  >
+                    <Forward className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                {onTogglePin && (
+                  <button
+                    type="button"
+                    onClick={() => onTogglePin(message.id, isPinned)}
+                    aria-label={isPinned ? 'Unpin message' : 'Pin message'}
+                    title={isPinned ? 'Unpin' : 'Pin'}
+                    className={`rounded-md p-1.5 transition-colors ${
+                      isPinned
+                        ? 'text-[var(--cf-accent)] bg-[var(--cf-accent)]/12 hover:bg-[var(--cf-accent)]/20'
+                        : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]'
+                    }`}
+                  >
+                    <Pin className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                {isOwn &&
+                  message.message_type === 'text' &&
+                  !voiceMarker &&
+                  !hasAudioAttachment &&
+                  !isPollMessage && (
                   <button
                     type="button"
                     onClick={() => {

@@ -12,6 +12,7 @@ import {
   Inbox,
   MessageSquare,
   Phone,
+  Pin,
   Search,
   Video,
   X,
@@ -22,18 +23,21 @@ import { MessageBubble } from './MessageBubble';
 import { MessageComposer } from './MessageComposer';
 import { useTheme } from '../../contexts/ThemeContext';
 import { formatDateDivider, formatLastSeen, isSameDay, isSafeUrl } from '../../utils/formatters';
+import { formatCallLogPreview } from '../../utils/callHelpers';
 import { getConversationDisplay } from '../../utils/conversationHelpers';
 import { getWallpaperPatternStyle } from '../../utils/themePresets';
-import type { Attachment, Contact, Conversation, Message } from '../../types/chat';
+import type { Attachment, Contact, Conversation, Message, PinnedMessage } from '../../types/chat';
 
 interface ConversationPanelProps {
   conversation: Conversation;
   messages: Message[];
+  pinnedMessages: PinnedMessage[];
   loadingMessages: boolean;
   isThreadLoaded: boolean;
   unreadDividerInfo: { firstUnreadMessageId: string; count: number } | null;
   contactsMap: Map<string, Contact>;
   currentUserId: string;
+  currentUserUsername?: string;
   onlineUserIds: Set<string>;
   typingNames: string[];
   enterToSend: boolean;
@@ -51,6 +55,21 @@ interface ConversationPanelProps {
     file: File | null;
     replyToId: string | null;
   }) => Promise<void>;
+  onCreatePoll: (params: {
+    question: string;
+    options: string[];
+    allowMultiple: boolean;
+    replyToId: string | null;
+  }) => Promise<void>;
+  onVotePoll: (params: {
+    pollId: string;
+    optionId: string;
+    allowMultiple: boolean;
+    alreadyVoted: boolean;
+  }) => Promise<void>;
+  onClosePoll: (pollId: string) => Promise<void>;
+  onTogglePinMessage: (messageId: string, currentlyPinned: boolean) => Promise<void>;
+  onRequestForward: (message: Message) => void;
   onEditMessage: (messageId: string, content: string) => Promise<void>;
   onDeleteMessageForMe: (messageId: string) => Promise<void>;
   onDeleteMessageForEveryone: (messageId: string) => Promise<void>;
@@ -67,11 +86,13 @@ interface ConversationPanelProps {
 export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   conversation,
   messages,
+  pinnedMessages,
   loadingMessages,
   isThreadLoaded,
   unreadDividerInfo,
   contactsMap,
   currentUserId,
+  currentUserUsername,
   onlineUserIds,
   typingNames,
   enterToSend,
@@ -85,6 +106,11 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   onToggleMute,
   onTyping,
   onSendMessage,
+  onCreatePoll,
+  onVotePoll,
+  onClosePoll,
+  onTogglePinMessage,
+  onRequestForward,
   onEditMessage,
   onDeleteMessageForMe,
   onDeleteMessageForEveryone,
@@ -110,6 +136,24 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [lastSeenTick, setLastSeenTick] = useState(0);
+  const [pinnedDrawerOpen, setPinnedDrawerOpen] = useState(false);
+  const [activePinnedIndex, setActivePinnedIndex] = useState(0);
+
+  const pinnedMessageIds = useMemo(
+    () => new Set(pinnedMessages.map((p) => p.message_id)),
+    [pinnedMessages]
+  );
+
+  useEffect(() => {
+    setPinnedDrawerOpen(false);
+    setActivePinnedIndex(0);
+  }, [conversation.id]);
+
+  useEffect(() => {
+    if (activePinnedIndex >= pinnedMessages.length) {
+      setActivePinnedIndex(0);
+    }
+  }, [pinnedMessages.length, activePinnedIndex]);
 
   const feedRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -507,6 +551,126 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
         </div>
       )}
 
+      {/* Pinned Messages Banner */}
+      {pinnedMessages.length > 0 && (() => {
+        const currentPin = pinnedMessages[activePinnedIndex] ?? pinnedMessages[0];
+        const pinMsg = currentPin?.message;
+        const pinPreview =
+          formatCallLogPreview(pinMsg?.content) ||
+          pinMsg?.content ||
+          (pinMsg?.message_type === 'image' ? 'Photo' : 'Attachment');
+        const pinSender = pinMsg?.sender?.full_name || 'Pinned message';
+
+        return (
+          <div className="relative z-20 border-b border-[var(--cf-border)] bg-[var(--cf-surface)]/95">
+            <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (currentPin) {
+                    scrollToMessage(currentPin.message_id);
+                    if (pinnedMessages.length > 1) {
+                      setActivePinnedIndex((prev) => (prev + 1) % pinnedMessages.length);
+                    }
+                  }
+                }}
+                className="flex min-w-0 flex-1 items-center gap-2.5 text-left group"
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]">
+                  <Pin className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-[var(--cf-accent)]">
+                      Pinned message
+                      {pinnedMessages.length > 1
+                        ? ` (${activePinnedIndex + 1}/${pinnedMessages.length})`
+                        : ''}
+                    </span>
+                    <span className="text-[11px] text-[var(--cf-muted)] truncate">
+                      · {pinSender}
+                    </span>
+                  </div>
+                  <p className="truncate text-xs text-[var(--cf-ink)] group-hover:underline">
+                    {pinPreview}
+                  </p>
+                </div>
+              </button>
+
+              <div className="flex shrink-0 items-center gap-1">
+                {pinnedMessages.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setPinnedDrawerOpen((prev) => !prev)}
+                    aria-label="View all pinned messages"
+                    title="View all pinned messages"
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]"
+                  >
+                    <span>All ({pinnedMessages.length})</span>
+                    {pinnedDrawerOpen ? (
+                      <ChevronUp className="h-3 w-3" />
+                    ) : (
+                      <ChevronDown className="h-3 w-3" />
+                    )}
+                  </button>
+                )}
+                {currentPin && (
+                  <button
+                    type="button"
+                    onClick={() => void onTogglePinMessage(currentPin.message_id, true)}
+                    aria-label="Unpin message"
+                    title="Unpin"
+                    className="rounded-md p-1 text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {pinnedDrawerOpen && pinnedMessages.length > 1 && (
+              <div className="max-h-48 overflow-y-auto border-t border-[var(--cf-border)] bg-[var(--cf-canvas)] divide-y divide-[var(--cf-border)]/70">
+                {pinnedMessages.map((pin) => {
+                  const preview =
+                    formatCallLogPreview(pin.message?.content) ||
+                    pin.message?.content ||
+                    (pin.message?.message_type === 'image' ? 'Photo' : 'Attachment');
+                  return (
+                    <div
+                      key={pin.message_id}
+                      className="flex items-center justify-between gap-2 px-4 py-2 hover:bg-[var(--cf-surface)]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          scrollToMessage(pin.message_id);
+                          setPinnedDrawerOpen(false);
+                        }}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <p className="text-[11px] font-semibold text-[var(--cf-accent)] truncate">
+                          {pin.message?.sender?.full_name || 'Member'}
+                        </p>
+                        <p className="truncate text-xs text-[var(--cf-ink)]">{preview}</p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void onTogglePinMessage(pin.message_id, true)}
+                        aria-label="Unpin message"
+                        title="Unpin"
+                        className="rounded p-1 text-[var(--cf-muted)] hover:bg-[var(--cf-danger-bg)] hover:text-[var(--cf-danger)]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Message History Feed (with optional Custom Wallpaper / Pattern) */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {hasPhotoWallpaper && (
@@ -595,14 +759,23 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
                   message={msg}
                   isOwn={msg.sender_id === currentUserId}
                   isGroup={display.isGroup}
+                  isPinned={pinnedMessageIds.has(msg.id)}
                   highlighted={highlightedId === msg.id}
                   currentUserId={currentUserId}
+                  currentUserUsername={currentUserUsername}
+                  isCurrentUserGroupAdmin={display.isAdmin}
                   otherMemberIds={otherMemberIds}
                   showReadReceipts={showReadReceipts && !display.isPendingRequest}
                   onReply={setReplyingTo}
                   onEdit={onEditMessage}
                   onRequestDelete={setMessageToDelete}
                   onToggleReaction={onToggleReaction}
+                  onTogglePin={(messageId, currentlyPinned) =>
+                    void onTogglePinMessage(messageId, currentlyPinned)
+                  }
+                  onForward={onRequestForward}
+                  onVotePoll={onVotePoll}
+                  onClosePoll={onClosePoll}
                   onOpenAttachment={onOpenAttachment}
                   onJumpToMessage={scrollToMessage}
                   onCallBack={
@@ -720,14 +893,29 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
             enterToSend={enterToSend}
             sending={sending}
             allowAttachments={!display.isOutgoingRequest}
+            isGroup={display.isGroup}
+            groupMembers={display.isGroup ? conversation.members : []}
+            currentUserId={currentUserId}
             placeholder={
               display.isOutgoingRequest
                 ? `Send a message request to ${display.title}...`
-                : 'Write a message...'
+                : display.isGroup
+                  ? 'Write a message... (type @ to mention)'
+                  : 'Write a message...'
             }
             submitLabel={display.isOutgoingRequest ? 'Send Request' : 'Send'}
             onTyping={display.isOutgoingRequest ? () => {} : onTyping}
             onSend={handleSend}
+            onCreatePoll={async ({ question, options, allowMultiple }) => {
+              const targetReplyId = replyingTo?.id ?? null;
+              setReplyingTo(null);
+              await onCreatePoll({
+                question,
+                options,
+                allowMultiple,
+                replyToId: targetReplyId,
+              });
+            }}
           />
         </>
       )}

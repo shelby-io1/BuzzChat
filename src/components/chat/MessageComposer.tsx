@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   Camera,
   FileText,
   Image as ImageIcon,
@@ -7,10 +8,13 @@ import {
   Paperclip,
   Pause,
   Send,
+  Shield,
   Smile,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
+import { Avatar } from '../ui/Avatar';
 import { formatFileSize } from '../../utils/formatters';
 import { formatCallLogPreview } from '../../utils/callHelpers';
 import {
@@ -19,7 +23,18 @@ import {
   pickSupportedAudioMime,
 } from '../../utils/voiceHelpers';
 import { CameraCaptureModal } from '../modals/CameraCaptureModal';
-import type { Message } from '../../types/chat';
+import { CreatePollModal } from '../modals/CreatePollModal';
+import type { ConversationMember, Message } from '../../types/chat';
+
+interface MentionCandidate {
+  id: string;
+  handle: string; // e.g. 'everyone', 'admins', or username
+  label: string;
+  subtitle: string;
+  kind: 'everyone' | 'admins' | 'member';
+  avatarUrl?: string | null;
+  isAdmin?: boolean;
+}
 
 const WAVEFORM_BARS = 22;
 const MAX_VOICE_SECONDS = 300; // 5 minutes max per voice note
@@ -35,10 +50,18 @@ interface MessageComposerProps {
   enterToSend: boolean;
   sending: boolean;
   allowAttachments?: boolean;
+  isGroup?: boolean;
+  groupMembers?: ConversationMember[];
+  currentUserId?: string;
   placeholder?: string;
   submitLabel?: string;
   onTyping: () => void;
   onSend: (params: { content: string; file: File | null }) => Promise<void>;
+  onCreatePoll?: (params: {
+    question: string;
+    options: string[];
+    allowMultiple: boolean;
+  }) => Promise<void>;
 }
 
 export const MessageComposer: React.FC<MessageComposerProps> = ({
@@ -47,16 +70,29 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
   enterToSend,
   sending,
   allowAttachments = true,
+  isGroup = false,
+  groupMembers = [],
+  currentUserId,
   placeholder = 'Write a message...',
   submitLabel = 'Send',
   onTyping,
   onSend,
+  onCreatePoll,
 }) => {
   const [content, setContent] = useState('');
   const [stagedFile, setStagedFile] = useState<File | null>(null);
   const [stagedPreviewUrl, setStagedPreviewUrl] = useState<string | null>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [pollModalOpen, setPollModalOpen] = useState(false);
+
+  // Group @ mention autocomplete state
+  const [mentionTrigger, setMentionTrigger] = useState<{
+    start: number;
+    end: number;
+    query: string;
+  } | null>(null);
+  const [mentionActiveIdx, setMentionActiveIdx] = useState(0);
 
   // Voice recording state
   const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'paused'>('idle');
@@ -385,6 +421,104 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
     e.target.value = '';
   };
 
+  const mentionCandidates = useMemo<MentionCandidate[]>(() => {
+    if (!isGroup || !mentionTrigger) return [];
+    const q = mentionTrigger.query.toLowerCase();
+    const list: MentionCandidate[] = [];
+
+    const totalMembers = groupMembers.length;
+    const adminCount = groupMembers.filter((m) => m.role === 'admin').length;
+
+    if (!q || 'everyone'.includes(q) || 'all'.includes(q)) {
+      list.push({
+        id: '__everyone__',
+        handle: 'everyone',
+        label: '@everyone',
+        subtitle: `Mention all ${totalMembers} members`,
+        kind: 'everyone',
+      });
+    }
+
+    if (!q || 'admins'.includes(q) || 'admin'.includes(q)) {
+      list.push({
+        id: '__admins__',
+        handle: 'admins',
+        label: '@admins',
+        subtitle: `Mention ${adminCount} group ${adminCount === 1 ? 'admin' : 'admins'}`,
+        kind: 'admins',
+      });
+    }
+
+    const memberItems: MentionCandidate[] = [];
+    for (const member of groupMembers) {
+      const p = member.profile;
+      if (!p || !p.username) continue;
+      if (
+        !q ||
+        p.username.toLowerCase().includes(q) ||
+        p.full_name.toLowerCase().includes(q)
+      ) {
+        memberItems.push({
+          id: member.user_id,
+          handle: p.username,
+          label: p.full_name + (member.user_id === currentUserId ? ' (You)' : ''),
+          subtitle: `@${p.username}`,
+          kind: 'member',
+          avatarUrl: p.avatar_url,
+          isAdmin: member.role === 'admin',
+        });
+      }
+    }
+
+    memberItems.sort((a, b) => a.handle.localeCompare(b.handle));
+    return [...list, ...memberItems];
+  }, [isGroup, mentionTrigger, groupMembers, currentUserId]);
+
+  useEffect(() => {
+    if (mentionActiveIdx >= mentionCandidates.length) {
+      setMentionActiveIdx(0);
+    }
+  }, [mentionCandidates.length, mentionActiveIdx]);
+
+  const updateMentionFromCursor = (text: string, caretPos: number) => {
+    if (!isGroup) {
+      setMentionTrigger(null);
+      return;
+    }
+    const beforeCaret = text.slice(0, caretPos);
+    const match = /(?:^|\s)@([a-zA-Z0-9_]*)$/.exec(beforeCaret);
+    if (!match) {
+      setMentionTrigger(null);
+      return;
+    }
+    const query = match[1] ?? '';
+    const atStart = caretPos - query.length - 1;
+    setMentionTrigger({ start: atStart, end: caretPos, query });
+    setMentionActiveIdx(0);
+  };
+
+  const insertMentionCandidate = (candidate: MentionCandidate) => {
+    if (!mentionTrigger) return;
+    const inserted = `@${candidate.handle} `;
+    const nextValue =
+      content.slice(0, mentionTrigger.start) +
+      inserted +
+      content.slice(mentionTrigger.end);
+    const nextCaret = mentionTrigger.start + inserted.length;
+
+    setContent(nextValue);
+    setMentionTrigger(null);
+    setMentionActiveIdx(0);
+
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  };
+
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = content.trim();
@@ -395,12 +529,39 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
     setContent('');
     setStagedFile(null);
     setShowEmojiPicker(false);
+    setMentionTrigger(null);
 
     await onSend({ content: currentText, file: currentFile });
     textareaRef.current?.focus();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionTrigger && mentionCandidates.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setMentionActiveIdx((prev) => (prev + 1) % mentionCandidates.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setMentionActiveIdx(
+          (prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length
+        );
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        const selected = mentionCandidates[mentionActiveIdx] ?? mentionCandidates[0];
+        if (selected) insertMentionCandidate(selected);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMentionTrigger(null);
+        return;
+      }
+    }
+
     if (enterToSend && e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void handleSubmit();
@@ -564,7 +725,72 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="relative flex items-end gap-2">
-          <div className="relative flex items-center gap-1 pb-1">
+          {/* Group @ Mention Autocomplete Popup */}
+          {mentionTrigger && mentionCandidates.length > 0 && (
+            <div
+              role="listbox"
+              aria-label="Mention group members"
+              className="absolute bottom-full left-0 right-0 sm:left-auto sm:right-auto sm:w-80 mb-2 z-30 max-h-60 overflow-y-auto rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-1.5 shadow-lg"
+            >
+              <div className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                Mention in group
+              </div>
+              {mentionCandidates.map((item, idx) => {
+                const active = idx === mentionActiveIdx;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    onMouseEnter={() => setMentionActiveIdx(idx)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertMentionCandidate(item);
+                    }}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                      active
+                        ? 'bg-[var(--cf-accent)]/15 text-[var(--cf-ink)]'
+                        : 'text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]'
+                    }`}
+                  >
+                    {item.kind === 'everyone' ? (
+                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--cf-accent)]/18 text-[var(--cf-accent)]">
+                        <Users className="h-3.5 w-3.5" />
+                      </div>
+                    ) : item.kind === 'admins' ? (
+                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#F59E0B]/18 text-[#D97706] dark:text-[#FBBF24]">
+                        <Shield className="h-3.5 w-3.5" />
+                      </div>
+                    ) : (
+                      <Avatar
+                        name={item.label}
+                        src={item.avatarUrl}
+                        size="xs"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold">
+                          {item.label}
+                        </span>
+                        {item.isAdmin && (
+                          <span className="shrink-0 rounded bg-[var(--cf-accent)]/15 px-1.5 py-[1px] text-[10px] font-semibold text-[var(--cf-accent)]">
+                            Admin
+                          </span>
+                        )}
+                      </div>
+                      <p className="truncate text-[11px] text-[var(--cf-muted)]">
+                        {item.subtitle}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="relative flex items-center gap-0.5 sm:gap-1 pb-1">
             <button
               type="button"
               onClick={() => setShowEmojiPicker((prev) => !prev)}
@@ -607,6 +833,21 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
                   <Paperclip className="h-4.5 w-4.5" />
                 </button>
 
+                {onCreatePoll && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowEmojiPicker(false);
+                      setPollModalOpen(true);
+                    }}
+                    aria-label="Create poll"
+                    title="Create poll"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
+                  >
+                    <BarChart3 className="h-4.5 w-4.5" />
+                  </button>
+                )}
+
                 <input
                   ref={imageInputRef}
                   type="file"
@@ -648,8 +889,25 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
             rows={1}
             value={content}
             onChange={(e) => {
-              setContent(e.target.value);
+              const nextVal = e.target.value;
+              setContent(nextVal);
+              updateMentionFromCursor(nextVal, e.target.selectionStart ?? nextVal.length);
               onTyping();
+            }}
+            onClick={(e) => {
+              const el = e.currentTarget;
+              updateMentionFromCursor(el.value, el.selectionStart ?? el.value.length);
+            }}
+            onKeyUp={(e) => {
+              if (
+                e.key === 'ArrowLeft' ||
+                e.key === 'ArrowRight' ||
+                e.key === 'Home' ||
+                e.key === 'End'
+              ) {
+                const el = e.currentTarget;
+                updateMentionFromCursor(el.value, el.selectionStart ?? el.value.length);
+              }
             }}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
@@ -690,6 +948,14 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
           onCaptureSend={async ({ file, caption }) => {
             await onSend({ content: caption, file });
           }}
+        />
+      )}
+
+      {allowAttachments && onCreatePoll && (
+        <CreatePollModal
+          open={pollModalOpen}
+          onClose={() => setPollModalOpen(false)}
+          onCreatePoll={onCreatePoll}
         />
       )}
     </div>

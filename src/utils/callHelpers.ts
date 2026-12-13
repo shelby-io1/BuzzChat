@@ -1,4 +1,5 @@
 import { formatVoiceDuration, parseVoiceMessageMarker } from './voiceHelpers';
+import { parsePollMessageMarker } from './pollHelpers';
 
 export type CallLogType = 'audio' | 'video';
 export type CallLogOutcome = 'completed' | 'missed' | 'declined';
@@ -44,6 +45,11 @@ export function formatCallDurationShort(seconds: number): string {
 }
 
 export function formatCallLogPreview(content: string | null | undefined): string | null {
+  const poll = parsePollMessageMarker(content);
+  if (poll) {
+    return `Poll: ${poll.question}`;
+  }
+
   const voice = parseVoiceMessageMarker(content);
   if (voice) {
     return voice.durationSeconds > 0
