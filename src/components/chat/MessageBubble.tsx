@@ -23,6 +23,10 @@ import {
   parseCallLogMessage,
 } from '../../utils/callHelpers';
 import { parsePollMessageMarker } from '../../utils/pollHelpers';
+import {
+  parseEventMessage,
+  parseLocationMessage,
+} from '../../utils/richMessageHelpers';
 import { storageService } from '../../services/storageService';
 import {
   isAudioAttachment,
@@ -31,6 +35,8 @@ import {
 } from '../../utils/voiceHelpers';
 import { VoiceMessagePlayer } from './VoiceMessagePlayer';
 import { PollCard } from './PollCard';
+import { LocationCard } from './LocationCard';
+import { EventCard } from './EventCard';
 import type { Attachment, Message, MessageReaction } from '../../types/chat';
 
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '🙏', '🎉'];
@@ -274,11 +280,22 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     () => (isDeleted ? null : parsePollMessageMarker(message.content)),
     [isDeleted, message.content]
   );
+  const locationPayload = useMemo(
+    () => (isDeleted ? null : parseLocationMessage(message.content)),
+    [isDeleted, message.content]
+  );
+  const eventPayload = useMemo(
+    () => (isDeleted ? null : parseEventMessage(message.content)),
+    [isDeleted, message.content]
+  );
   const hasAudioAttachment = useMemo(
     () => Boolean(message.attachments?.some((att) => isAudioAttachment(att))),
     [message.attachments]
   );
   const isPollMessage = Boolean(message.poll || pollMarker);
+  const isStructuredCard = Boolean(
+    voiceMarker || isPollMessage || locationPayload || eventPayload
+  );
 
   const groupedReactions = useMemo(() => {
     // Enforce at most 1 reaction per user (keep the newest if older rows exist)
@@ -720,8 +737,18 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 </div>
               ) : null}
 
+              {/* Location Card */}
+              {locationPayload && (
+                <LocationCard location={locationPayload} isOwn={isOwn} />
+              )}
+
+              {/* Event Card */}
+              {eventPayload && (
+                <EventCard event={eventPayload} isOwn={isOwn} />
+              )}
+
               {/* Message Text */}
-              {message.content && !voiceMarker && !isPollMessage && (
+              {message.content && !isStructuredCard && (
                 <p
                   style={{ fontSize: 'var(--cf-msg-font-size, 14.5px)' }}
                   className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed"
@@ -826,9 +853,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 )}
                 {isOwn &&
                   message.message_type === 'text' &&
-                  !voiceMarker &&
                   !hasAudioAttachment &&
-                  !isPollMessage && (
+                  !isStructuredCard && (
                   <button
                     type="button"
                     onClick={() => {

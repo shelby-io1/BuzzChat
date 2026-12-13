@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
+  Calendar,
   Camera,
   FileText,
   Image as ImageIcon,
+  MapPin,
   Mic,
-  Paperclip,
   Pause,
+  Plus,
   Send,
   Shield,
   Smile,
@@ -18,12 +20,18 @@ import { Avatar } from '../ui/Avatar';
 import { formatFileSize } from '../../utils/formatters';
 import { formatCallLogPreview } from '../../utils/callHelpers';
 import {
+  encodeEventMessage,
+  encodeLocationMessage,
+} from '../../utils/richMessageHelpers';
+import {
   encodeVoiceMessageMarker,
   formatVoiceDuration,
   pickSupportedAudioMime,
 } from '../../utils/voiceHelpers';
 import { CameraCaptureModal } from '../modals/CameraCaptureModal';
+import { CreateEventModal } from '../modals/CreateEventModal';
 import { CreatePollModal } from '../modals/CreatePollModal';
+import { ShareLocationModal } from '../modals/ShareLocationModal';
 import type { ConversationMember, Message } from '../../types/chat';
 
 interface MentionCandidate {
@@ -83,8 +91,13 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
   const [stagedFile, setStagedFile] = useState<File | null>(null);
   const [stagedPreviewUrl, setStagedPreviewUrl] = useState<string | null>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [pollModalOpen, setPollModalOpen] = useState(false);
+  const [locationModalOpen, setLocationModalOpen] = useState(false);
+  const [eventModalOpen, setEventModalOpen] = useState(false);
+
+  const composerContainerRef = useRef<HTMLDivElement>(null);
 
   // Group @ mention autocomplete state
   const [mentionTrigger, setMentionTrigger] = useState<{
@@ -196,6 +209,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
   const startVoiceRecording = async () => {
     setRecordError(null);
     setShowEmojiPicker(false);
+    setPlusMenuOpen(false);
 
     if (
       typeof navigator === 'undefined' ||
@@ -388,13 +402,27 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
   };
 
   useEffect(() => {
-    if (!showEmojiPicker) return;
+    if (!showEmojiPicker && !plusMenuOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowEmojiPicker(false);
+      if (e.key === 'Escape') {
+        setShowEmojiPicker(false);
+        setPlusMenuOpen(false);
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      const container = composerContainerRef.current;
+      if (container && !container.contains(e.target as Node)) {
+        setShowEmojiPicker(false);
+        setPlusMenuOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [showEmojiPicker]);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [showEmojiPicker, plusMenuOpen]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -569,7 +597,10 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
   };
 
   return (
-    <div className="border-t border-[var(--cf-border)] bg-[var(--cf-surface)] px-2.5 sm:px-4 pt-2.5 sm:py-3 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+    <div
+      ref={composerContainerRef}
+      className="border-t border-[var(--cf-border)] bg-[var(--cf-surface)] px-2.5 sm:px-4 pt-2.5 sm:py-3 pb-[max(0.625rem,env(safe-area-inset-bottom))]"
+    >
       {/* Reply Preview */}
       {replyingTo && (
         <div className="mb-2.5 flex items-center justify-between gap-3 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs">
@@ -643,6 +674,131 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
           >
             <X className="h-3.5 w-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* Hidden File Inputs */}
+      {allowAttachments && (
+        <>
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleFilePick}
+            className="hidden"
+          />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip,.md"
+            onChange={handleFilePick}
+            className="hidden"
+          />
+        </>
+      )}
+
+      {/* Sliding + Attachment Tray */}
+      {allowAttachments && recordingState === 'idle' && (
+        <div
+          aria-hidden={!plusMenuOpen}
+          className={`overflow-hidden transition-all duration-200 ease-out ${
+            plusMenuOpen
+              ? 'mb-2.5 max-h-48 opacity-100 translate-y-0'
+              : 'max-h-0 opacity-0 translate-y-2 pointer-events-none'
+          }`}
+        >
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-2.5 shadow-sm">
+            <button
+              type="button"
+              tabIndex={plusMenuOpen ? 0 : -1}
+              onClick={() => {
+                setPlusMenuOpen(false);
+                setCameraOpen(true);
+              }}
+              className="flex flex-col items-center gap-1.5 rounded-xl py-2 px-1 text-[var(--cf-ink)] hover:bg-[var(--cf-surface)] transition-colors"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EF4444]/15 text-[#EF4444]">
+                <Camera className="h-4.5 w-4.5" />
+              </span>
+              <span className="text-[11px] font-medium">Camera</span>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={plusMenuOpen ? 0 : -1}
+              onClick={() => {
+                setPlusMenuOpen(false);
+                imageInputRef.current?.click();
+              }}
+              className="flex flex-col items-center gap-1.5 rounded-xl py-2 px-1 text-[var(--cf-ink)] hover:bg-[var(--cf-surface)] transition-colors"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#8B5CF6]/15 text-[#8B5CF6]">
+                <ImageIcon className="h-4.5 w-4.5" />
+              </span>
+              <span className="text-[11px] font-medium">Gallery</span>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={plusMenuOpen ? 0 : -1}
+              disabled={!onCreatePoll}
+              onClick={() => {
+                setPlusMenuOpen(false);
+                setPollModalOpen(true);
+              }}
+              className="flex flex-col items-center gap-1.5 rounded-xl py-2 px-1 text-[var(--cf-ink)] hover:bg-[var(--cf-surface)] transition-colors disabled:opacity-40"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#F59E0B]/15 text-[#D97706] dark:text-[#FBBF24]">
+                <BarChart3 className="h-4.5 w-4.5" />
+              </span>
+              <span className="text-[11px] font-medium">Polls</span>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={plusMenuOpen ? 0 : -1}
+              onClick={() => {
+                setPlusMenuOpen(false);
+                setLocationModalOpen(true);
+              }}
+              className="flex flex-col items-center gap-1.5 rounded-xl py-2 px-1 text-[var(--cf-ink)] hover:bg-[var(--cf-surface)] transition-colors"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#10B981]/15 text-[#10B981]">
+                <MapPin className="h-4.5 w-4.5" />
+              </span>
+              <span className="text-[11px] font-medium">Location</span>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={plusMenuOpen ? 0 : -1}
+              onClick={() => {
+                setPlusMenuOpen(false);
+                fileInputRef.current?.click();
+              }}
+              className="flex flex-col items-center gap-1.5 rounded-xl py-2 px-1 text-[var(--cf-ink)] hover:bg-[var(--cf-surface)] transition-colors"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#3B82F6]/15 text-[#3B82F6]">
+                <FileText className="h-4.5 w-4.5" />
+              </span>
+              <span className="text-[11px] font-medium">Documents</span>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={plusMenuOpen ? 0 : -1}
+              onClick={() => {
+                setPlusMenuOpen(false);
+                setEventModalOpen(true);
+              }}
+              className="flex flex-col items-center gap-1.5 rounded-xl py-2 px-1 text-[var(--cf-ink)] hover:bg-[var(--cf-surface)] transition-colors"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EC4899]/15 text-[#EC4899]">
+                <Calendar className="h-4.5 w-4.5" />
+              </span>
+              <span className="text-[11px] font-medium">Event</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -790,83 +946,47 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
             </div>
           )}
 
-          <div className="relative flex items-center gap-0.5 sm:gap-1 pb-1">
+          {allowAttachments && (
             <button
               type="button"
-              onClick={() => setShowEmojiPicker((prev) => !prev)}
+              onClick={() => {
+                setShowEmojiPicker(false);
+                setPlusMenuOpen((prev) => !prev);
+              }}
+              aria-expanded={plusMenuOpen}
+              aria-label={plusMenuOpen ? 'Close attachments menu' : 'Open attachments menu'}
+              title={plusMenuOpen ? 'Close menu' : 'Attach & more'}
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-all duration-200 focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)] ${
+                plusMenuOpen
+                  ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink,#F5F0E5)]'
+                  : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:border-[var(--cf-accent)]/50 hover:text-[var(--cf-ink)]'
+              }`}
+            >
+              <Plus
+                className={`h-5 w-5 transition-transform duration-200 ${
+                  plusMenuOpen ? 'rotate-45' : 'rotate-0'
+                }`}
+              />
+            </button>
+          )}
+
+          {/* Input Box with integrated Emoji button */}
+          <div className="relative flex min-w-0 flex-1 items-end rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] focus-within:border-[var(--cf-accent)] focus-within:ring-1 focus-within:ring-[var(--cf-accent)]">
+            <button
+              type="button"
+              onClick={() => {
+                setPlusMenuOpen(false);
+                setShowEmojiPicker((prev) => !prev);
+              }}
               aria-label="Insert emoji"
               title="Emoji"
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
+              className="flex h-10 w-9 shrink-0 items-center justify-center text-[var(--cf-muted)] hover:text-[var(--cf-ink)] transition-colors"
             >
               <Smile className="h-4.5 w-4.5" />
             </button>
 
-            {allowAttachments && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setCameraOpen(true)}
-                  aria-label="Open camera"
-                  title="Take photo or video"
-                  className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
-                >
-                  <Camera className="h-4.5 w-4.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => imageInputRef.current?.click()}
-                  aria-label="Attach image"
-                  title="Attach image"
-                  className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
-                >
-                  <ImageIcon className="h-4.5 w-4.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  aria-label="Attach document"
-                  title="Attach document"
-                  className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
-                >
-                  <Paperclip className="h-4.5 w-4.5" />
-                </button>
-
-                {onCreatePoll && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowEmojiPicker(false);
-                      setPollModalOpen(true);
-                    }}
-                    aria-label="Create poll"
-                    title="Create poll"
-                    className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cf-muted)] hover:bg-[var(--cf-canvas)] hover:text-[var(--cf-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
-                  >
-                    <BarChart3 className="h-4.5 w-4.5" />
-                  </button>
-                )}
-
-                <input
-                  ref={imageInputRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={handleFilePick}
-                  className="hidden"
-                />
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip,.md"
-                  onChange={handleFilePick}
-                  className="hidden"
-                />
-              </>
-            )}
-
             {showEmojiPicker && (
-              <div className="absolute bottom-12 left-0 z-30 grid w-56 max-w-[calc(100vw-2rem)] grid-cols-8 gap-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-2 shadow-sm">
+              <div className="absolute bottom-12 left-0 z-30 grid w-56 max-w-[calc(100vw-2rem)] grid-cols-8 gap-1 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-2 shadow-lg">
                 {COMPOSER_EMOJIS.map((emoji) => (
                   <button
                     key={emoji}
@@ -882,38 +1002,38 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
                 ))}
               </div>
             )}
-          </div>
 
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={content}
-            onChange={(e) => {
-              const nextVal = e.target.value;
-              setContent(nextVal);
-              updateMentionFromCursor(nextVal, e.target.selectionStart ?? nextVal.length);
-              onTyping();
-            }}
-            onClick={(e) => {
-              const el = e.currentTarget;
-              updateMentionFromCursor(el.value, el.selectionStart ?? el.value.length);
-            }}
-            onKeyUp={(e) => {
-              if (
-                e.key === 'ArrowLeft' ||
-                e.key === 'ArrowRight' ||
-                e.key === 'Home' ||
-                e.key === 'End'
-              ) {
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={content}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setContent(nextVal);
+                updateMentionFromCursor(nextVal, e.target.selectionStart ?? nextVal.length);
+                onTyping();
+              }}
+              onClick={(e) => {
                 const el = e.currentTarget;
                 updateMentionFromCursor(el.value, el.selectionStart ?? el.value.length);
-              }
-            }}
-            onKeyDown={handleKeyDown}
-            placeholder={placeholder}
-            aria-label="Message text"
-            className="max-h-32 min-h-[40px] min-w-0 flex-1 resize-none rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 sm:px-3.5 py-2 text-sm text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--cf-accent)]"
-          />
+              }}
+              onKeyUp={(e) => {
+                if (
+                  e.key === 'ArrowLeft' ||
+                  e.key === 'ArrowRight' ||
+                  e.key === 'Home' ||
+                  e.key === 'End'
+                ) {
+                  const el = e.currentTarget;
+                  updateMentionFromCursor(el.value, el.selectionStart ?? el.value.length);
+                }
+              }}
+              onKeyDown={handleKeyDown}
+              placeholder={placeholder}
+              aria-label="Message text"
+              className="max-h-32 min-h-[40px] min-w-0 flex-1 resize-none bg-transparent py-2 pr-3 pl-0.5 text-sm text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:outline-none"
+            />
+          </div>
 
           {!content.trim() && !stagedFile && allowAttachments ? (
             <button
@@ -956,6 +1076,32 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
           open={pollModalOpen}
           onClose={() => setPollModalOpen(false)}
           onCreatePoll={onCreatePoll}
+        />
+      )}
+
+      {allowAttachments && (
+        <ShareLocationModal
+          open={locationModalOpen}
+          onClose={() => setLocationModalOpen(false)}
+          onSendLocation={async (payload) => {
+            await onSend({
+              content: encodeLocationMessage(payload),
+              file: null,
+            });
+          }}
+        />
+      )}
+
+      {allowAttachments && (
+        <CreateEventModal
+          open={eventModalOpen}
+          onClose={() => setEventModalOpen(false)}
+          onCreateEvent={async (payload) => {
+            await onSend({
+              content: encodeEventMessage(payload),
+              file: null,
+            });
+          }}
         />
       )}
     </div>

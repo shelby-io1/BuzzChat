@@ -1,5 +1,10 @@
 import { formatVoiceDuration, parseVoiceMessageMarker } from './voiceHelpers';
 import { parsePollMessageMarker } from './pollHelpers';
+import {
+  formatEventDateShort,
+  parseEventMessage,
+  parseLocationMessage,
+} from './richMessageHelpers';
 
 export type CallLogType = 'audio' | 'video';
 export type CallLogOutcome = 'completed' | 'missed' | 'declined';
@@ -48,6 +53,16 @@ export function formatCallLogPreview(content: string | null | undefined): string
   const poll = parsePollMessageMarker(content);
   if (poll) {
     return `Poll: ${poll.question}`;
+  }
+
+  const location = parseLocationMessage(content);
+  if (location) {
+    return `Location: ${location.label}`;
+  }
+
+  const event = parseEventMessage(content);
+  if (event) {
+    return `Event: ${event.title} (${formatEventDateShort(event.date, event.time)})`;
   }
 
   const voice = parseVoiceMessageMarker(content);
