@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
@@ -12,6 +12,7 @@ import {
   Copy,
   Download,
   Eye,
+  EyeOff,
   Globe,
   Info,
   LifeBuoy,
@@ -25,6 +26,7 @@ import {
   Send,
   Share2,
   Shield,
+  Shuffle,
   Sun,
   UserPlus,
   Volume2,
@@ -36,6 +38,13 @@ import { authService } from '../../services/authService';
 import { Avatar } from '../ui/Avatar';
 import { BuzzChatMark } from '../ui/BuzzChatLogo';
 import { CustomThemeEditor } from './CustomThemeEditor';
+import {
+  ANONYMOUS_COLORS,
+  ANONYMOUS_EMOJIS,
+  encodeAnonymousAvatar,
+  generateSecretStatusName,
+  parseAnonymousAvatar,
+} from '../../utils/anonymousHelpers';
 import type { CustomThemeConfig, ThemePreference, UserBlock } from '../../types/chat';
 
 type SettingsSection =
@@ -188,6 +197,39 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
   const [feedbackHistory, setFeedbackHistory] =
     useState<FeedbackEntry[]>(readFeedbackHistory);
 
+  // Anonymous Status Secret Identity state
+  const [secretName, setSecretName] = useState(
+    () => settings?.anonymous_status_name?.trim() || 'Silent Fox'
+  );
+  const [secretEmoji, setSecretEmoji] = useState(
+    () =>
+      parseAnonymousAvatar(
+        settings?.anonymous_status_avatar,
+        settings?.anonymous_status_name || user?.id || 'Silent Fox'
+      ).emoji
+  );
+  const [secretColor, setSecretColor] = useState(
+    () =>
+      parseAnonymousAvatar(
+        settings?.anonymous_status_avatar,
+        settings?.anonymous_status_name || user?.id || 'Silent Fox'
+      ).color
+  );
+  const [savingSecretIdentity, setSavingSecretIdentity] = useState(false);
+
+  useEffect(() => {
+    const savedName = settings?.anonymous_status_name?.trim();
+    if (savedName) setSecretName(savedName);
+    if (settings?.anonymous_status_avatar) {
+      const parsed = parseAnonymousAvatar(
+        settings.anonymous_status_avatar,
+        savedName || 'Silent Fox'
+      );
+      setSecretEmoji(parsed.emoji);
+      setSecretColor(parsed.color);
+    }
+  }, [settings?.anonymous_status_name, settings?.anonymous_status_avatar]);
+
   // Invite a friend state
   const [copiedInvite, setCopiedInvite] = useState<'link' | 'handle' | null>(null);
 
@@ -276,6 +318,8 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
       | 'allow_search_by_name'
       | 'show_deleted_notice'
       | 'show_forwarded_label'
+      | 'anonymous_status_viewing'
+      | 'allow_anonymous_status_views'
       | 'enter_to_send',
     value: boolean
   ) => {
@@ -296,6 +340,33 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
         err instanceof Error ? err.message : 'Failed to save preference.',
         'error'
       );
+    }
+  };
+
+  const handleSaveSecretIdentity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = secretName.trim();
+    if (clean.length < 2 || clean.length > 28) {
+      showToast('Secret name must be between 2 and 28 characters.', 'error');
+      return;
+    }
+    setSavingSecretIdentity(true);
+    try {
+      await updateUserSettings({
+        anonymous_status_name: clean,
+        anonymous_status_avatar: encodeAnonymousAvatar(secretEmoji, secretColor),
+      });
+      showToast(
+        `Secret identity saved as "${clean}" for future status views.`,
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to save secret identity.',
+        'error'
+      );
+    } finally {
+      setSavingSecretIdentity(false);
     }
   };
 
@@ -821,6 +892,146 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                   checked={settings?.show_read_receipts ?? true}
                   onChange={(v) => handleToggle('show_read_receipts', v)}
                 />
+              </section>
+
+              <section className="p-4 space-y-3.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                  <EyeOff className="h-3.5 w-3.5 text-[var(--cf-accent)]" />
+                  <span>Anonymous Status Viewing</span>
+                </div>
+
+                <ToggleRow
+                  label="Allow anonymous viewers"
+                  description="Allow others to view your statuses anonymously. Turn off to block anonymous views without revealing their identity."
+                  checked={settings?.allow_anonymous_status_views ?? true}
+                  onChange={(v) => handleToggle('allow_anonymous_status_views', v)}
+                />
+
+                <ToggleRow
+                  label="View statuses anonymously"
+                  description="View other users' statuses using your secret identity instead of your real profile."
+                  checked={settings?.anonymous_status_viewing ?? false}
+                  onChange={(v) => handleToggle('anonymous_status_viewing', v)}
+                />
+
+                {/* Custom Secret Identity Card */}
+                <form
+                  onSubmit={handleSaveSecretIdentity}
+                  className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-3.5 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[var(--cf-ink)]">
+                      Custom Secret Identity
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSecretName(generateSecretStatusName());
+                        setSecretEmoji(
+                          ANONYMOUS_EMOJIS[
+                            Math.floor(Math.random() * ANONYMOUS_EMOJIS.length)
+                          ]
+                        );
+                        setSecretColor(
+                          ANONYMOUS_COLORS[
+                            Math.floor(Math.random() * ANONYMOUS_COLORS.length)
+                          ]
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold text-[var(--cf-accent)] hover:bg-[var(--cf-surface)]"
+                    >
+                      <Shuffle className="h-3 w-3" />
+                      <span>Randomize</span>
+                    </button>
+                  </div>
+
+                  {/* Live Preview */}
+                  <div className="flex items-center gap-3 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] p-2.5">
+                    <span
+                      style={{ backgroundColor: secretColor }}
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-lg select-none shadow-xs"
+                    >
+                      {secretEmoji}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-semibold text-[var(--cf-ink)]">
+                        {secretName.trim() || 'Silent Fox'}
+                      </p>
+                      <p className="text-[10.5px] text-[var(--cf-muted)]">
+                        Anonymous viewer · Preview
+                      </p>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="secret-status-name-input"
+                      className="block text-[11px] font-medium text-[var(--cf-muted)] mb-1"
+                    >
+                      Secret display name (not searchable)
+                    </label>
+                    <input
+                      id="secret-status-name-input"
+                      type="text"
+                      maxLength={28}
+                      value={secretName}
+                      onChange={(e) => setSecretName(e.target.value)}
+                      placeholder="Silent Fox, Midnight Wolf..."
+                      className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-2 text-xs text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <p className="text-[11px] font-medium text-[var(--cf-muted)] mb-1.5">
+                      Anonymous avatar
+                    </p>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {ANONYMOUS_EMOJIS.map((item) => (
+                        <button
+                          key={item}
+                          type="button"
+                          onClick={() => setSecretEmoji(item)}
+                          className={`flex h-8 items-center justify-center rounded-lg border text-base transition-all ${
+                            secretEmoji === item
+                              ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)]/15 scale-105'
+                              : 'border-[var(--cf-border)] bg-[var(--cf-surface)] hover:bg-[var(--cf-surface-hover)]'
+                          }`}
+                        >
+                          {item}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {ANONYMOUS_COLORS.map((swatch) => (
+                      <button
+                        key={swatch}
+                        type="button"
+                        aria-label={`Avatar color ${swatch}`}
+                        onClick={() => setSecretColor(swatch)}
+                        style={{ backgroundColor: swatch }}
+                        className={`h-6 w-6 rounded-full transition-transform ${
+                          secretColor === swatch
+                            ? 'scale-110 ring-2 ring-[var(--cf-ink)] ring-offset-2 ring-offset-[var(--cf-canvas)]'
+                            : 'opacity-85 hover:opacity-100'
+                        }`}
+                      />
+                    ))}
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingSecretIdentity || secretName.trim().length < 2}
+                    className="w-full rounded-lg bg-[var(--cf-accent)] px-3 py-2 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] transition-colors disabled:opacity-50"
+                  >
+                    {savingSecretIdentity ? 'Saving...' : 'Save Secret Identity'}
+                  </button>
+
+                  <p className="text-[10.5px] leading-relaxed text-[var(--cf-muted)]">
+                    Changes apply to future status views only. Previous status views preserve the secret identity used when they were viewed.
+                  </p>
+                </form>
               </section>
 
               <section className="p-4 space-y-3">

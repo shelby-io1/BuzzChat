@@ -60,6 +60,46 @@ const NOUNS = [
   'Echo',
 ];
 
+const SECRET_ADJECTIVES = [
+  'Silent',
+  'Midnight',
+  'Hidden',
+  'Shadow',
+  'Velvet',
+  'Misty',
+  'Lunar',
+  'Silver',
+  'Quiet',
+  'Phantom',
+  'Crimson',
+  'Arctic',
+  'Golden',
+  'Mystic',
+];
+
+const SECRET_NOUNS = [
+  'Fox',
+  'Wolf',
+  'Sparrow',
+  'Eagle',
+  'Owl',
+  'Falcon',
+  'Raven',
+  'Lynx',
+  'Panther',
+  'Crane',
+  'Hawk',
+  'Deer',
+  'Swan',
+  'Tiger',
+];
+
+export function generateSecretStatusName(): string {
+  const adj = SECRET_ADJECTIVES[Math.floor(Math.random() * SECRET_ADJECTIVES.length)];
+  const noun = SECRET_NOUNS[Math.floor(Math.random() * SECRET_NOUNS.length)];
+  return `${adj} ${noun}`;
+}
+
 export function generateRandomAlias(): string {
   const adj = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)];
   const noun = NOUNS[Math.floor(Math.random() * NOUNS.length)];

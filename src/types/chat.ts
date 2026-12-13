@@ -48,6 +48,10 @@ export interface UserSettings {
   allow_search_by_name: boolean;
   show_deleted_notice: boolean;
   show_forwarded_label?: boolean;
+  anonymous_status_viewing?: boolean;
+  allow_anonymous_status_views?: boolean;
+  anonymous_status_name?: string | null;
+  anonymous_status_avatar?: string | null;
   is_private_account?: boolean;
   chat_lock_pin_hash?: string | null;
   enter_to_send: boolean;
@@ -208,10 +212,16 @@ export interface Community {
 }
 
 export interface StatusView {
+  view_id?: string;
   status_id: string;
-  viewer_id: string;
+  viewer_id: string | null;
   viewed_at: string;
-  viewer?: Profile;
+  is_anonymous?: boolean;
+  display_name?: string;
+  username?: string | null;
+  avatar_url?: string | null;
+  anonymous_avatar?: string | null;
+  viewer?: Profile | null;
 }
 
 export interface UserStatus {
@@ -225,6 +235,7 @@ export interface UserStatus {
   expires_at: string;
   author?: Profile;
   views?: StatusView[];
+  allow_anonymous_views?: boolean;
 }
 
 export interface BuzzLike {

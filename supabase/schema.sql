@@ -37,6 +37,10 @@ create table if not exists public.user_settings (
   allow_search_by_name boolean not null default false,
   show_deleted_notice boolean not null default true,
   show_forwarded_label boolean not null default true,
+  anonymous_status_viewing boolean not null default false,
+  allow_anonymous_status_views boolean not null default true,
+  anonymous_status_name text,
+  anonymous_status_avatar text,
   is_private_account boolean not null default false,
   chat_lock_pin_hash text,
   enter_to_send boolean not null default true,
@@ -49,6 +53,14 @@ alter table public.user_settings
   add column if not exists show_deleted_notice boolean not null default true;
 alter table public.user_settings
   add column if not exists show_forwarded_label boolean not null default true;
+alter table public.user_settings
+  add column if not exists anonymous_status_viewing boolean not null default false;
+alter table public.user_settings
+  add column if not exists allow_anonymous_status_views boolean not null default true;
+alter table public.user_settings
+  add column if not exists anonymous_status_name text;
+alter table public.user_settings
+  add column if not exists anonymous_status_avatar text;
 alter table public.user_settings
   add column if not exists is_private_account boolean not null default false;
 alter table public.user_settings
@@ -236,11 +248,24 @@ create index if not exists idx_user_statuses_user_expires
 
 -- 12. STATUS VIEWS
 create table if not exists public.status_views (
+  id uuid not null default gen_random_uuid(),
   status_id uuid not null references public.user_statuses(id) on delete cascade,
   viewer_id uuid not null references public.profiles(id) on delete cascade,
+  is_anonymous boolean not null default false,
+  anonymous_display_name text,
+  anonymous_avatar text,
   viewed_at timestamptz not null default now(),
   primary key (status_id, viewer_id)
 );
+
+alter table public.status_views
+  add column if not exists id uuid not null default gen_random_uuid();
+alter table public.status_views
+  add column if not exists is_anonymous boolean not null default false;
+alter table public.status_views
+  add column if not exists anonymous_display_name text;
+alter table public.status_views
+  add column if not exists anonymous_avatar text;
 
 create index if not exists idx_status_views_status on public.status_views (status_id);
 
@@ -1179,32 +1204,201 @@ create policy "statuses_delete_own"
   to authenticated
   using (user_id = auth.uid());
 
--- STATUS VIEWS POLICIES
+-- STATUS VIEWS POLICIES (Strict identity isolation: owners read masked views via get_my_status_views RPC)
 drop policy if exists "status_views_select_owner_or_self" on public.status_views;
 create policy "status_views_select_owner_or_self"
   on public.status_views for select
   to authenticated
-  using (
-    viewer_id = auth.uid()
-    or exists (
-      select 1 from public.user_statuses s
-      where s.id = status_id
-        and s.user_id = auth.uid()
-    )
-  );
+  using (viewer_id = auth.uid());
 
 drop policy if exists "status_views_insert_own" on public.status_views;
 create policy "status_views_insert_own"
   on public.status_views for insert
   to authenticated
-  with check (viewer_id = auth.uid());
+  with check (
+    viewer_id = auth.uid()
+    and (
+      is_anonymous = false
+      or exists (
+        select 1
+        from public.user_statuses s
+        left join public.user_settings os on os.user_id = s.user_id
+        where s.id = status_id
+          and coalesce(os.allow_anonymous_status_views, true) = true
+      )
+    )
+  );
 
+-- Historical view records are immutable so identity snapshots never change retroactively
 drop policy if exists "status_views_update_own" on public.status_views;
-create policy "status_views_update_own"
-  on public.status_views for update
-  to authenticated
-  using (viewer_id = auth.uid())
-  with check (viewer_id = auth.uid());
+
+-- ANONYMOUS STATUS VIEWING RPCS
+create or replace function public.get_status_anonymous_permissions(p_author_ids uuid[])
+returns table (
+  user_id uuid,
+  allow_anonymous_status_views boolean
+)
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select
+    p.id as user_id,
+    coalesce(s.allow_anonymous_status_views, true) as allow_anonymous_status_views
+  from public.profiles p
+  left join public.user_settings s on s.user_id = p.id
+  where p.id = any(coalesce(p_author_ids, '{}'))
+    and auth.uid() is not null
+    and not public.is_blocked_between(p.id, auth.uid());
+$$;
+
+create or replace function public.get_my_status_views(p_status_ids uuid[])
+returns table (
+  view_id uuid,
+  status_id uuid,
+  viewed_at timestamptz,
+  is_anonymous boolean,
+  viewer_id uuid,
+  display_name text,
+  username text,
+  avatar_url text,
+  anonymous_avatar text
+)
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select
+    sv.id as view_id,
+    sv.status_id,
+    sv.viewed_at,
+    sv.is_anonymous,
+    case when sv.is_anonymous then null else sv.viewer_id end as viewer_id,
+    case
+      when sv.is_anonymous then coalesce(nullif(trim(sv.anonymous_display_name), ''), 'Anonymous Viewer')
+      else coalesce(p.full_name, 'BuzzChat User')
+    end as display_name,
+    case when sv.is_anonymous then null else p.username end as username,
+    case when sv.is_anonymous then null else p.avatar_url end as avatar_url,
+    case when sv.is_anonymous then sv.anonymous_avatar else null end as anonymous_avatar
+  from public.status_views sv
+  join public.user_statuses s on s.id = sv.status_id
+  left join public.profiles p on p.id = sv.viewer_id
+  where s.user_id = auth.uid()
+    and sv.viewer_id <> auth.uid()
+    and sv.status_id = any(coalesce(p_status_ids, '{}'))
+  order by sv.viewed_at desc;
+$$;
+
+create or replace function public.record_status_view(
+  p_status_id uuid,
+  p_force_normal boolean default false
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_caller uuid := auth.uid();
+  v_status record;
+  v_owner_allows_anon boolean := true;
+  v_viewer_wants_anon boolean := false;
+  v_secret_name text;
+  v_secret_avatar text;
+  v_use_anon boolean := false;
+begin
+  if v_caller is null then
+    raise exception 'Authentication required';
+  end if;
+
+  select s.id, s.user_id, s.expires_at
+  into v_status
+  from public.user_statuses s
+  where s.id = p_status_id;
+
+  if v_status.id is null or v_status.expires_at <= now() then
+    return jsonb_build_object('status', 'not_found');
+  end if;
+
+  -- Own status does not create a viewer record
+  if v_status.user_id = v_caller then
+    return jsonb_build_object('status', 'own_status');
+  end if;
+
+  -- Enforce block & privacy audience rules
+  if public.is_blocked_between(v_status.user_id, v_caller) then
+    return jsonb_build_object('status', 'forbidden');
+  end if;
+
+  if public.is_account_private(v_status.user_id)
+     and not exists (
+       select 1
+       from public.conversation_members m1
+       join public.conversation_members m2 on m2.conversation_id = m1.conversation_id
+       join public.conversations c on c.id = m1.conversation_id
+       where m1.user_id = v_caller
+         and m2.user_id = v_status.user_id
+         and c.type = 'direct'
+         and c.request_status = 'accepted'
+     ) then
+    return jsonb_build_object('status', 'forbidden');
+  end if;
+
+  -- Preserve historical view record untouched if already viewed
+  if exists (
+    select 1 from public.status_views
+    where status_id = p_status_id and viewer_id = v_caller
+  ) then
+    return jsonb_build_object('status', 'already_viewed');
+  end if;
+
+  select coalesce(allow_anonymous_status_views, true)
+  into v_owner_allows_anon
+  from public.user_settings
+  where user_id = v_status.user_id;
+
+  select
+    coalesce(anonymous_status_viewing, false),
+    nullif(trim(coalesce(anonymous_status_name, '')), ''),
+    nullif(trim(coalesce(anonymous_status_avatar, '')), '')
+  into v_viewer_wants_anon, v_secret_name, v_secret_avatar
+  from public.user_settings
+  where user_id = v_caller;
+
+  v_use_anon := coalesce(v_viewer_wants_anon, false) and not coalesce(p_force_normal, false);
+
+  -- Owner disallowed anonymous viewing: block without revealing viewer identity
+  if v_use_anon and not coalesce(v_owner_allows_anon, true) then
+    return jsonb_build_object('status', 'blocked_anonymous_disallowed');
+  end if;
+
+  insert into public.status_views (
+    status_id,
+    viewer_id,
+    is_anonymous,
+    anonymous_display_name,
+    anonymous_avatar,
+    viewed_at
+  )
+  values (
+    p_status_id,
+    v_caller,
+    v_use_anon,
+    case when v_use_anon then coalesce(v_secret_name, 'Silent Fox') else null end,
+    case when v_use_anon then coalesce(v_secret_avatar, '🦊|#6366F1') else null end,
+    now()
+  )
+  on conflict (status_id, viewer_id) do nothing;
+
+  return jsonb_build_object(
+    'status', 'recorded',
+    'is_anonymous', v_use_anon
+  );
+end;
+$$;
 
 create or replace function public.can_view_buzz_post(
   p_author_id uuid,
@@ -2215,6 +2409,9 @@ grant execute on function public.is_community_admin(uuid, uuid) to authenticated
 grant execute on function public.create_space_conversation(text, text, uuid[], text, boolean, uuid, text, text) to authenticated;
 grant execute on function public.update_my_anonymous_identity(uuid, text, text) to authenticated;
 grant execute on function public.create_community(text, text, uuid[], uuid[]) to authenticated;
+grant execute on function public.get_status_anonymous_permissions(uuid[]) to authenticated;
+grant execute on function public.get_my_status_views(uuid[]) to authenticated;
+grant execute on function public.record_status_view(uuid, boolean) to authenticated;
 
 grant execute on function public.is_conversation_member(uuid, uuid) to authenticated;
 grant execute on function public.is_conversation_admin(uuid, uuid) to authenticated;

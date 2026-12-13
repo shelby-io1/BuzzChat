@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Camera,
   Check,
   ChevronDown,
+  Eye,
+  EyeOff,
   Globe,
   Hash,
   Heart,
@@ -23,11 +26,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../contexts/AuthContext';
 import { buzzService } from '../../services/buzzService';
-import { statusService } from '../../services/statusService';
+import { statusService, type RecordStatusViewResult } from '../../services/statusService';
 import { Avatar } from '../ui/Avatar';
 import { StatusViewerModal } from '../modals/StatusViewerModal';
 import { useToast } from '../../contexts/ToastContext';
+import { parseAnonymousAvatar } from '../../utils/anonymousHelpers';
 import { getConversationDisplay } from '../../utils/conversationHelpers';
 import type {
   BuzzPost,
@@ -170,7 +175,40 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
   onStartDirectChat,
 }) => {
   const { showToast } = useToast();
+  const { settings, updateUserSettings } = useAuth();
+  const navigate = useNavigate();
   const statusImageInputRef = useRef<HTMLInputElement>(null);
+
+  const anonymousViewingEnabled = Boolean(settings?.anonymous_status_viewing);
+  const [togglingAnonView, setTogglingAnonView] = useState(false);
+
+  const secretIdentity = useMemo(() => {
+    const name = settings?.anonymous_status_name?.trim() || 'Silent Fox';
+    const parsed = parseAnonymousAvatar(settings?.anonymous_status_avatar, name);
+    return { name, emoji: parsed.emoji, color: parsed.color };
+  }, [settings?.anonymous_status_name, settings?.anonymous_status_avatar]);
+
+  const handleToggleAnonymousViewing = async () => {
+    if (togglingAnonView) return;
+    const next = !anonymousViewingEnabled;
+    setTogglingAnonView(true);
+    try {
+      await updateUserSettings({ anonymous_status_viewing: next });
+      showToast(
+        next
+          ? `Anonymous status viewing ON (as ${secretIdentity.name}).`
+          : 'Anonymous status viewing OFF (normal profile mode).',
+        'info'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to update anonymous viewing.',
+        'error'
+      );
+    } finally {
+      setTogglingAnonView(false);
+    }
+  };
 
   // --- 24h Status State ---
   const [statuses, setStatuses] = useState<UserStatus[]>([]);
@@ -255,13 +293,13 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
 
   const loadStatuses = useCallback(async () => {
     try {
-      const res = await statusService.listActiveStatuses();
+      const res = await statusService.listActiveStatuses(currentUserId);
       setStatuses(res.statuses);
       setStatusMissingTable(res.missingTable);
     } catch (err) {
       console.error('Failed to load statuses:', err);
     }
-  }, []);
+  }, [currentUserId]);
 
   const loadFeed = useCallback(
     async (silent = false) => {
@@ -523,9 +561,16 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
   };
 
   const handleStatusViewed = useCallback(
-    (statusId: string) => {
-      void statusService.markStatusViewed(statusId, currentUserId).then((ok) => {
-        if (!ok) return;
+    async (
+      statusId: string,
+      options?: { forceNormal?: boolean }
+    ): Promise<RecordStatusViewResult> => {
+      const result = await statusService.markStatusViewed(statusId, currentUserId, {
+        forceNormal: options?.forceNormal,
+        wantsAnonymous: anonymousViewingEnabled && !options?.forceNormal,
+      });
+
+      if (result.outcome === 'recorded' || result.outcome === 'already_viewed') {
         setStatuses((prev) =>
           prev.map((s) => {
             if (s.id !== statusId) return s;
@@ -539,14 +584,17 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
                   status_id: statusId,
                   viewer_id: currentUserId,
                   viewed_at: new Date().toISOString(),
+                  is_anonymous: Boolean(result.isAnonymous),
                 },
               ],
             };
           })
         );
-      });
+      }
+
+      return result;
     },
-    [currentUserId]
+    [currentUserId, anonymousViewingEnabled]
   );
 
   const handleDeleteStatus = async (statusId: string) => {
@@ -861,6 +909,58 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
               aria-label="24-hour status updates"
               className="shrink-0 border-b border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 lg:px-6 py-2"
             >
+              {/* Global Anonymous Viewing Toggle Bar */}
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 px-1">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                    Status
+                  </span>
+                  {anonymousViewingEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => navigate('/app/settings')}
+                      title="Customize secret identity in Settings → Privacy"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#8B5CF6]/35 bg-[#8B5CF6]/12 px-2 py-0.5 text-[11px] font-medium text-[#7C3AED] dark:text-[#DDD6FE] hover:bg-[#8B5CF6]/20 transition-colors"
+                    >
+                      <span
+                        style={{ backgroundColor: secretIdentity.color }}
+                        className="flex h-4 w-4 items-center justify-center rounded-full text-[10px]"
+                      >
+                        {secretIdentity.emoji}
+                      </span>
+                      <span className="max-w-32 truncate">{secretIdentity.name}</span>
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={anonymousViewingEnabled}
+                  disabled={togglingAnonView}
+                  onClick={() => void handleToggleAnonymousViewing()}
+                  title={
+                    anonymousViewingEnabled
+                      ? `Anonymous viewing ON (viewing as ${secretIdentity.name})`
+                      : 'Anonymous viewing OFF (viewing with your normal profile)'
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-60 ${
+                    anonymousViewingEnabled
+                      ? 'border-[#8B5CF6] bg-[#8B5CF6] text-white'
+                      : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
+                  }`}
+                >
+                  {anonymousViewingEnabled ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    Anonymous View: {anonymousViewingEnabled ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              </div>
+
               <div
                 onWheel={(e) => {
                   if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
@@ -2135,6 +2235,8 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
         statuses={viewerGroup?.items ?? []}
         author={viewerGroup?.author ?? null}
         currentUserId={currentUserId}
+        anonymousViewingEnabled={anonymousViewingEnabled}
+        secretIdentity={secretIdentity}
         onClose={() => setViewerUserId(null)}
         onViewed={handleStatusViewed}
         onRefreshViews={loadStatuses}
