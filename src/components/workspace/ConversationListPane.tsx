@@ -357,7 +357,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
             }
             title={
               showArchived
-                ? 'No archived threads'
+                ? 'There is nothing here'
                 : filterMode === 'requests'
                   ? 'No message requests'
                   : filterMode === 'unread'
@@ -366,15 +366,27 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
             }
             description={
               showArchived
-                ? 'Archived conversations appear here while staying out of your main inbox.'
+                ? 'You have no archived conversations right now.'
                 : filterMode === 'requests'
                   ? 'When someone new wants to message you, their request will appear here until you accept.'
                   : filterMode === 'unread'
                     ? 'You have no unread messages in your active conversations.'
                     : 'Start a direct conversation with a contact or create a group space.'
             }
-            actionLabel={mode === 'chats' && filterMode === 'all' ? 'Start a Chat' : undefined}
-            onAction={mode === 'chats' && filterMode === 'all' ? onNewChat : undefined}
+            actionLabel={
+              showArchived
+                ? 'Go Back'
+                : filterMode === 'all'
+                  ? 'Start a Chat'
+                  : undefined
+            }
+            onAction={
+              showArchived
+                ? () => onToggleShowArchived(false)
+                : filterMode === 'all'
+                  ? onNewChat
+                  : undefined
+            }
           />
         ) : (
           <div className="divide-y divide-[var(--cf-border)]/70">

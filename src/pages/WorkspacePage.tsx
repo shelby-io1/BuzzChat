@@ -23,7 +23,7 @@ import { NewGroupModal } from '../components/modals/NewGroupModal';
 import { ShareHandleModal } from '../components/modals/ShareHandleModal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { BuzzChatMark } from '../components/ui/BuzzChatLogo';
-import { useWebRTCCall, type CallLogEvent } from '../hooks/useWebRTCCall';
+import { useWebRTCCall, type CallLogEvent, type CallPeer } from '../hooks/useWebRTCCall';
 import { encodeCallLogMessage, formatCallLogPreview } from '../utils/callHelpers';
 import { getConversationDisplay } from '../utils/conversationHelpers';
 import type {
@@ -223,15 +223,14 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const {
     callSession,
     localStream,
-    remoteStream,
+    remoteParticipants,
     isMuted: callMuted,
     isCameraOff: callCameraOff,
     facingMode: callFacingMode,
     flippingCamera,
-    peerMuted,
-    peerCameraOff,
     formattedDuration: callDuration,
     startCall,
+    addParticipantToCall,
     acceptIncomingCall,
     declineIncomingCall,
     endCall,
@@ -244,6 +243,37 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     onNotify: showToast,
     onLogCallEvent: handleLogCallEvent,
   });
+
+  const availableUsersForCall = useMemo<CallPeer[]>(() => {
+    const map = new Map<string, CallPeer>();
+    for (const conv of conversations) {
+      if (conv.request_status !== 'accepted') continue;
+      for (const m of conv.members) {
+        if (m.user_id === currentUserId || !m.profile) continue;
+        if (!map.has(m.user_id)) {
+          map.set(m.user_id, {
+            id: m.profile.id,
+            full_name: m.profile.full_name,
+            username: m.profile.username,
+            avatar_url: m.profile.avatar_url,
+          });
+        }
+      }
+    }
+    for (const c of contacts) {
+      const p = c.profile;
+      if (!p || p.id === currentUserId || map.has(p.id)) continue;
+      map.set(p.id, {
+        id: p.id,
+        full_name: p.full_name,
+        username: p.username,
+        avatar_url: p.avatar_url,
+      });
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.full_name.localeCompare(b.full_name)
+    );
+  }, [conversations, contacts, currentUserId]);
 
   const loadContacts = useCallback(async () => {
     if (!currentUserId) return;
@@ -1407,6 +1437,25 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               onDeclineRequest={handleDeclineRequest}
               inCall={Boolean(callSession)}
               onStartCall={(callType) => {
+                if (activeDisplay?.isGroup) {
+                  const groupPeers: CallPeer[] = activeConversation.members
+                    .filter((m) => m.user_id !== currentUserId && Boolean(m.profile))
+                    .map((m) => ({
+                      id: m.profile!.id,
+                      full_name: m.profile!.full_name,
+                      username: m.profile!.username,
+                      avatar_url: m.profile!.avatar_url,
+                    }));
+                  if (groupPeers.length === 0) return;
+                  void startCall({
+                    conversationId: activeConversation.id,
+                    callType,
+                    isGroupCall: true,
+                    title: activeDisplay.title,
+                    peers: groupPeers,
+                  });
+                  return;
+                }
                 const peerProfile = activeDisplay?.otherProfile;
                 if (!peerProfile) return;
                 void startCall({
@@ -1487,13 +1536,12 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       <CallModal
         session={callSession}
         localStream={localStream}
-        remoteStream={remoteStream}
+        remoteParticipants={remoteParticipants}
+        availableUsers={availableUsersForCall}
         isMuted={callMuted}
         isCameraOff={callCameraOff}
         facingMode={callFacingMode}
         flippingCamera={flippingCamera}
-        peerMuted={peerMuted}
-        peerCameraOff={peerCameraOff}
         formattedDuration={callDuration}
         onAccept={acceptIncomingCall}
         onDecline={declineIncomingCall}
@@ -1501,6 +1549,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         onToggleMute={toggleCallMute}
         onToggleCamera={toggleCallCamera}
         onFlipCamera={flipCamera}
+        onAddParticipant={addParticipantToCall}
       />
 
       <MediaLightbox

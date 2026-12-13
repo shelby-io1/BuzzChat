@@ -374,14 +374,17 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {!display.isGroup && !display.isPendingRequest && display.otherProfile && (
+          {!display.isPendingRequest &&
+            ((display.isGroup &&
+              conversation.members.some((m) => m.user_id !== currentUserId)) ||
+              (!display.isGroup && Boolean(display.otherProfile))) && (
             <>
               <button
                 type="button"
                 disabled={inCall}
                 onClick={() => onStartCall('audio')}
-                aria-label={`Voice call ${display.title}`}
-                title="Voice call"
+                aria-label={`${display.isGroup ? 'Group voice call' : 'Voice call'} ${display.title}`}
+                title={display.isGroup ? 'Group voice call' : 'Voice call'}
                 className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)] transition-colors disabled:opacity-40"
               >
                 <Phone className="h-4 w-4" />
@@ -390,8 +393,8 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
                 type="button"
                 disabled={inCall}
                 onClick={() => onStartCall('video')}
-                aria-label={`Video call ${display.title}`}
-                title="Video call"
+                aria-label={`${display.isGroup ? 'Group video call' : 'Video call'} ${display.title}`}
+                title={display.isGroup ? 'Group video call' : 'Video call'}
                 className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)] transition-colors disabled:opacity-40"
               >
                 <Video className="h-4 w-4" />
