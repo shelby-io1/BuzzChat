@@ -377,7 +377,7 @@ export const messageService = {
     return (data ?? []) as Message[];
   },
 
-  async listCallHistory(limit = 50): Promise<Message[]> {
+  async listCallHistory(currentUserId?: string, limit = 80): Promise<Message[]> {
     const supabase = getSupabaseClient();
     const { data, error } = await supabase
       .from('messages')
@@ -388,6 +388,37 @@ export const messageService = {
       .limit(limit);
 
     if (error) throw error;
-    return (data ?? []) as Message[];
+    let rows = (data ?? []) as Message[];
+
+    if (currentUserId && rows.length > 0) {
+      const { data: hiddenRows, error: hiddenError } = await supabase
+        .from('message_deletions')
+        .select('message_id')
+        .eq('user_id', currentUserId)
+        .in(
+          'message_id',
+          rows.map((r) => r.id)
+        );
+      if (!hiddenError && hiddenRows && hiddenRows.length > 0) {
+        const hiddenIds = new Set(hiddenRows.map((r) => r.message_id as string));
+        rows = rows.filter((r) => !hiddenIds.has(r.id));
+      }
+    }
+
+    return rows;
+  },
+
+  async deleteCallLogRecords(messageIds: string[], userId: string): Promise<void> {
+    if (messageIds.length === 0) return;
+    const supabase = getSupabaseClient();
+    const rows = messageIds.map((message_id) => ({
+      message_id,
+      user_id: userId,
+      deleted_at: new Date().toISOString(),
+    }));
+    const { error } = await supabase
+      .from('message_deletions')
+      .upsert(rows, { onConflict: 'message_id,user_id', ignoreDuplicates: true });
+    if (error) throw error;
   },
 };

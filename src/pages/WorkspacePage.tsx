@@ -1694,18 +1694,67 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 onlineUserIds={onlineUserIds}
                 inCall={Boolean(callSession)}
                 onOpenConversation={handleSelectConversation}
-                onStartCall={({ conversationId, peer, callType }) =>
+                onStartCall={({ conversation, callType }) => {
+                  const disp = getConversationDisplay(
+                    conversation,
+                    currentUserId,
+                    contactsMap
+                  );
+                  if (disp.isGroup) {
+                    const groupPeers: CallPeer[] = conversation.members
+                      .filter((m) => m.user_id !== currentUserId && Boolean(m.profile))
+                      .map((m) => ({
+                        id: m.profile!.id,
+                        full_name: m.profile!.full_name,
+                        username: m.profile!.username,
+                        avatar_url: m.profile!.avatar_url,
+                      }));
+                    if (groupPeers.length === 0) return;
+                    void startCall({
+                      conversationId: conversation.id,
+                      callType,
+                      isGroupCall: true,
+                      title: disp.title,
+                      peers: groupPeers,
+                    });
+                    return;
+                  }
+                  if (!disp.otherProfile) return;
                   void startCall({
-                    conversationId,
+                    conversationId: conversation.id,
                     callType,
                     peer: {
-                      id: peer.id,
-                      full_name: peer.full_name,
-                      username: peer.username,
-                      avatar_url: peer.avatar_url,
+                      id: disp.otherProfile.id,
+                      full_name: disp.otherProfile.full_name,
+                      username: disp.otherProfile.username,
+                      avatar_url: disp.otherProfile.avatar_url,
                     },
-                  })
-                }
+                  });
+                }}
+                onSendScheduledInvite={async ({
+                  conversationId,
+                  title,
+                  callType,
+                  scheduledFor,
+                }) => {
+                  const formatted = new Date(scheduledFor).toLocaleString(undefined, {
+                    weekday: 'short',
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+                  await messageService.sendMessage({
+                    id: crypto.randomUUID(),
+                    conversationId,
+                    senderId: currentUserId,
+                    content: `📅 Scheduled ${
+                      callType === 'video' ? 'Video' : 'Voice'
+                    } Call: "${title}" on ${formatted}`,
+                    messageType: 'text',
+                  });
+                  await loadConversations();
+                }}
               />
             )}
 
