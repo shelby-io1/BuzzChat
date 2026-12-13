@@ -45,7 +45,9 @@ create policy "user_sessions_delete_own"
   using (user_id = auth.uid());
 
 -- Writes go through RPCs so timestamps & user_id are server-controlled
-revoke insert, update on table public.user_sessions from authenticated, anon;
+revoke all on table public.user_sessions from public, anon, authenticated;
+grant select, delete on table public.user_sessions to authenticated;
+grant all on table public.user_sessions to service_role;
 
 create table if not exists public.security_events (
   id uuid primary key default gen_random_uuid(),
@@ -80,7 +82,9 @@ create policy "security_events_select_own"
   to authenticated
   using (user_id = auth.uid());
 
-revoke insert, update, delete on table public.security_events from authenticated, anon;
+revoke all on table public.security_events from public, anon, authenticated;
+grant select on table public.security_events to authenticated;
+grant all on table public.security_events to service_role;
 
 -- Upsert current browser/device session heartbeat (logs new_device_session on first sight)
 create or replace function public.upsert_my_session(

@@ -128,7 +128,9 @@ create policy "comm_restrictions_select_mod_or_self"
     or public.is_platform_moderator(auth.uid())
   );
 
-revoke insert, update, delete on table public.community_member_restrictions from authenticated, anon;
+revoke all on table public.community_member_restrictions from public, anon, authenticated;
+grant select on table public.community_member_restrictions to authenticated;
+grant all on table public.community_member_restrictions to service_role;
 
 -- 3. Reports table (strict reporter confidentiality)
 create table if not exists public.reports (
@@ -196,7 +198,9 @@ create policy "reports_select_authorized"
     )
   );
 
-revoke insert, update, delete on table public.reports from authenticated, anon;
+revoke all on table public.reports from public, anon, authenticated;
+grant select on table public.reports to authenticated;
+grant all on table public.reports to service_role;
 
 -- 4. Immutable moderation actions audit log (NO UPDATE or DELETE policy for anyone!)
 create table if not exists public.moderation_actions (
@@ -250,7 +254,9 @@ create policy "mod_actions_select_authorized"
   );
 
 -- Immutable audit trail: no client INSERT, UPDATE, or DELETE
-revoke insert, update, delete on table public.moderation_actions from authenticated, anon;
+revoke all on table public.moderation_actions from public, anon, authenticated;
+grant select on table public.moderation_actions to authenticated;
+grant all on table public.moderation_actions to service_role;
 
 -- 5. Moderation Appeals table
 create table if not exists public.moderation_appeals (
@@ -283,7 +289,9 @@ create policy "mod_appeals_select_authorized"
     )
   );
 
-revoke insert, update, delete on table public.moderation_appeals from authenticated, anon;
+revoke all on table public.moderation_appeals from public, anon, authenticated;
+grant select on table public.moderation_appeals to authenticated;
+grant all on table public.moderation_appeals to service_role;
 
 -- 6. Authorized Moderation RPCs
 

@@ -159,7 +159,9 @@ create policy "notifications_delete_own"
   to authenticated
   using (user_id = auth.uid());
 
-revoke insert on table public.notifications from authenticated, anon;
+revoke all on table public.notifications from public, anon, authenticated;
+grant select, update, delete on table public.notifications to authenticated;
+grant all on table public.notifications to service_role;
 
 do $$
 begin
