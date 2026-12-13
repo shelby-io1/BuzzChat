@@ -167,7 +167,7 @@ export interface BuzzLike {
   created_at: string;
 }
 
-export type BuzzVisibility = 'public' | 'connections';
+export type BuzzVisibility = 'public' | 'connections' | 'favorites' | 'custom';
 
 export interface BuzzPost {
   id: string;
@@ -176,6 +176,8 @@ export interface BuzzPost {
   repost_of_id: string | null;
   content: string;
   visibility?: BuzzVisibility;
+  allowed_user_ids?: string[] | null;
+  audience_label?: string | null;
   created_at: string;
   author?: Profile;
   likes?: BuzzLike[];

@@ -13,8 +13,12 @@ import {
   Plus,
   RefreshCw,
   Repeat2,
+  Search,
   Send,
+  Star,
   Trash2,
+  UserCheck,
+  Users,
   X,
   Zap,
 } from 'lucide-react';
@@ -28,6 +32,7 @@ import { getConversationDisplay } from '../../utils/conversationHelpers';
 import type {
   BuzzPost,
   BuzzVisibility,
+  ChatList,
   Contact,
   Conversation,
   Profile,
@@ -39,6 +44,7 @@ interface BuzzPaneProps {
   currentProfile: Profile | null;
   isPrivateAccount: boolean;
   conversations: Conversation[];
+  chatLists: ChatList[];
   contactsMap: Map<string, Contact>;
   onReplyToStatus: (
     authorId: string,
@@ -156,6 +162,7 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
   currentProfile,
   isPrivateAccount,
   conversations,
+  chatLists,
   contactsMap,
   onReplyToStatus,
   onShareBuzzToConversation,
@@ -209,6 +216,10 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
     isPrivateAccount ? 'connections' : 'public'
   );
   const [audienceMenuOpen, setAudienceMenuOpen] = useState(false);
+  const [controlledModalOpen, setControlledModalOpen] = useState(false);
+  const [selectedAudienceUserIds, setSelectedAudienceUserIds] = useState<string[]>([]);
+  const [selectedAudienceLabel, setSelectedAudienceLabel] = useState<string>('');
+  const [audienceSearch, setAudienceSearch] = useState('');
   const [postingBuzz, setPostingBuzz] = useState(false);
 
   useEffect(() => {
@@ -326,6 +337,69 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
     }
     return set;
   }, [conversations, currentUserId]);
+
+  // Connected people available for Controlled List audience selection
+  const availablePeople = useMemo<Profile[]>(() => {
+    const map = new Map<string, Profile>();
+    for (const c of conversations) {
+      if (c.request_status !== 'accepted') continue;
+      for (const m of c.members) {
+        if (m.user_id !== currentUserId && m.profile && !map.has(m.user_id)) {
+          map.set(m.user_id, m.profile);
+        }
+      }
+    }
+    contactsMap.forEach((contact) => {
+      if (
+        contact.profile &&
+        contact.profile.id !== currentUserId &&
+        !map.has(contact.profile.id)
+      ) {
+        map.set(contact.profile.id, contact.profile);
+      }
+    });
+    return Array.from(map.values()).sort((a, b) =>
+      a.full_name.localeCompare(b.full_name)
+    );
+  }, [conversations, contactsMap, currentUserId]);
+
+  const favouriteCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const c of conversations) {
+      if (c.request_status !== 'accepted') continue;
+      const myMem = c.members.find((m) => m.user_id === currentUserId);
+      if (!myMem?.is_favorite) continue;
+      for (const m of c.members) {
+        if (m.user_id !== currentUserId) ids.add(m.user_id);
+      }
+    }
+    return ids.size;
+  }, [conversations, currentUserId]);
+
+  const filteredAudiencePeople = useMemo(() => {
+    const q = audienceSearch.trim().toLowerCase();
+    if (!q) return availablePeople;
+    return availablePeople.filter(
+      (p) =>
+        p.full_name.toLowerCase().includes(q) ||
+        p.username.toLowerCase().includes(q)
+    );
+  }, [availablePeople, audienceSearch]);
+
+  const resolveListMemberIds = useCallback(
+    (list: ChatList): string[] => {
+      const convSet = new Set(list.conversation_ids);
+      const userIds = new Set<string>();
+      for (const c of conversations) {
+        if (!convSet.has(c.id)) continue;
+        for (const m of c.members) {
+          if (m.user_id !== currentUserId) userIds.add(m.user_id);
+        }
+      }
+      return Array.from(userIds);
+    },
+    [conversations, currentUserId]
+  );
 
   // Shareable accepted conversations
   const shareableConversations = useMemo(
@@ -493,13 +567,26 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
     e?.preventDefault();
     const trimmed = draft.trim();
     if (!trimmed || postingBuzz || trimmed.length > MAX_BUZZ_LENGTH) return;
+    if (postVisibility === 'custom' && selectedAudienceUserIds.length === 0) {
+      showToast('Select at least 1 person in your Controlled list.', 'error');
+      setControlledModalOpen(true);
+      return;
+    }
     setPostingBuzz(true);
     try {
-      const created = await buzzService.createPost(
-        currentUserId,
-        trimmed,
-        postVisibility
-      );
+      const label =
+        postVisibility === 'custom'
+          ? selectedAudienceLabel ||
+            `${selectedAudienceUserIds.length} ${
+              selectedAudienceUserIds.length === 1 ? 'person' : 'people'
+            }`
+          : null;
+      const created = await buzzService.createPost(currentUserId, trimmed, {
+        visibility: postVisibility,
+        allowedUserIds:
+          postVisibility === 'custom' ? selectedAudienceUserIds : null,
+        audienceLabel: label,
+      });
       setPosts((prev) => [created, ...prev]);
       setDraft('');
       showToast('Buzz posted!', 'success');
@@ -913,8 +1000,22 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
                     >
                       {postVisibility === 'connections' ? (
                         <>
-                          <Lock className="h-3 w-3 text-[var(--cf-accent)]" />
+                          <Users className="h-3 w-3 text-[var(--cf-accent)]" />
                           <span>Connections only</span>
+                        </>
+                      ) : postVisibility === 'favorites' ? (
+                        <>
+                          <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                          <span>Favourites</span>
+                        </>
+                      ) : postVisibility === 'custom' ? (
+                        <>
+                          <UserCheck className="h-3 w-3 text-[var(--cf-accent)]" />
+                          <span>
+                            {selectedAudienceLabel
+                              ? `${selectedAudienceLabel} (${selectedAudienceUserIds.length})`
+                              : `Controlled (${selectedAudienceUserIds.length})`}
+                          </span>
                         </>
                       ) : (
                         <>
@@ -928,11 +1029,12 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
                     {audienceMenuOpen && (
                       <div
                         role="menu"
-                        className="absolute left-0 top-8 z-30 w-60 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-1.5 shadow-xl"
+                        className="absolute left-0 top-8 z-30 w-64 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-1.5 shadow-xl"
                       >
                         <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
                           Who can see this Buzz?
                         </p>
+
                         {(
                           [
                             {
@@ -945,7 +1047,18 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
                               id: 'connections',
                               label: 'Connections only',
                               desc: 'Only people in your accepted chats',
-                              icon: Lock,
+                              icon: Users,
+                            },
+                            {
+                              id: 'favorites',
+                              label: 'Favourites',
+                              desc:
+                                favouriteCount > 0
+                                  ? `Only your ${favouriteCount} starred favourite ${
+                                      favouriteCount === 1 ? 'person' : 'people'
+                                    }`
+                                  : 'Only people from your Favourite chats',
+                              icon: Star,
                             },
                           ] as const
                         ).map((opt) => {
@@ -979,6 +1092,34 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
                             </button>
                           );
                         })}
+
+                        <div className="my-1 border-t border-[var(--cf-border)]" />
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setAudienceMenuOpen(false);
+                            setAudienceSearch('');
+                            setControlledModalOpen(true);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--cf-surface)] transition-colors"
+                        >
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]">
+                            <UserCheck className="h-3.5 w-3.5" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-[var(--cf-ink)]">
+                              Controlled list...
+                            </p>
+                            <p className="text-[10px] text-[var(--cf-muted)]">
+                              Pick a custom list or select exact people
+                            </p>
+                          </div>
+                          {postVisibility === 'custom' && (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-[var(--cf-accent)]" />
+                          )}
+                        </button>
                       </div>
                     )}
                   </div>
@@ -1222,8 +1363,30 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
                                 title="Visible to connections only"
                                 className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cf-muted)]"
                               >
-                                <Lock className="h-2.5 w-2.5" />
+                                <Users className="h-2.5 w-2.5" />
                                 <span>Connections</span>
+                              </span>
+                            )}
+                            {post.visibility === 'favorites' && (
+                              <span
+                                title="Visible to favourites only"
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-300"
+                              >
+                                <Star className="h-2.5 w-2.5 fill-current" />
+                                <span>Favourites</span>
+                              </span>
+                            )}
+                            {post.visibility === 'custom' && (
+                              <span
+                                title="Controlled audience"
+                                className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--cf-accent)]/40 bg-[var(--cf-accent)]/10 px-1.5 py-0.5 text-[10px] font-medium text-[var(--cf-accent)]"
+                              >
+                                <UserCheck className="h-2.5 w-2.5" />
+                                <span>
+                                  {isOwnPost && post.audience_label
+                                    ? post.audience_label
+                                    : 'Close Circle'}
+                                </span>
                               </span>
                             )}
                           </div>
@@ -1562,6 +1725,158 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Controlled List Audience Picker Modal */}
+      {controlledModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Choose controlled Buzz audience"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+          onClick={() => setControlledModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[82vh] w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] shadow-xl"
+          >
+            <div className="flex items-center justify-between border-b border-[var(--cf-border)] px-4 py-3.5">
+              <div className="flex items-center gap-2">
+                <UserCheck className="h-4 w-4 text-[var(--cf-accent)]" />
+                <h2 className="font-serif-editorial text-base font-semibold">
+                  Controlled Audience
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setControlledModalOpen(false)}
+                aria-label="Close"
+                className="rounded-lg p-1 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Quick-pick from Custom Chat Lists */}
+            {chatLists.length > 0 && (
+              <div className="border-b border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 py-2.5 space-y-1.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                  Pick from your lists
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {chatLists.map((list) => {
+                    const memberIds = resolveListMemberIds(list);
+                    const active = selectedAudienceLabel === list.name;
+                    return (
+                      <button
+                        key={list.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedAudienceUserIds(memberIds);
+                          setSelectedAudienceLabel(list.name);
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                          active
+                            ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                            : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]'
+                        }`}
+                      >
+                        <span>{list.name}</span>
+                        <span className="opacity-75 text-[10px]">
+                          ({memberIds.length})
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Search & Hand-pick People */}
+            <div className="border-b border-[var(--cf-border)] px-4 py-2.5">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--cf-muted)]" />
+                <input
+                  type="search"
+                  value={audienceSearch}
+                  onChange={(e) => setAudienceSearch(e.target.value)}
+                  placeholder="Search people to allow..."
+                  className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] py-1.5 pl-8 pr-3 text-xs text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-[var(--cf-border)]/70">
+              {filteredAudiencePeople.length === 0 ? (
+                <p className="p-6 text-center text-xs text-[var(--cf-muted)]">
+                  No matching people found from your chats or contacts.
+                </p>
+              ) : (
+                filteredAudiencePeople.map((person) => {
+                  const checked = selectedAudienceUserIds.includes(person.id);
+                  return (
+                    <button
+                      key={person.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedAudienceLabel('');
+                        setSelectedAudienceUserIds((prev) =>
+                          checked
+                            ? prev.filter((id) => id !== person.id)
+                            : [...prev, person.id]
+                        );
+                      }}
+                      className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-[var(--cf-surface)] transition-colors"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <Avatar
+                          name={person.full_name}
+                          src={person.avatar_url}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-[var(--cf-ink)]">
+                            {person.full_name}
+                          </p>
+                          <p className="truncate text-[11px] text-[var(--cf-muted)]">
+                            @{person.username}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                          checked
+                            ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                            : 'border-[var(--cf-border)] bg-[var(--cf-surface)]'
+                        }`}
+                      >
+                        {checked && <Check className="h-3.5 w-3.5" />}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 py-3">
+              <span className="text-xs text-[var(--cf-muted)] tabular-nums">
+                {selectedAudienceUserIds.length}{' '}
+                {selectedAudienceUserIds.length === 1 ? 'person' : 'people'} selected
+              </span>
+              <button
+                type="button"
+                disabled={selectedAudienceUserIds.length === 0}
+                onClick={() => {
+                  setPostVisibility('custom');
+                  setControlledModalOpen(false);
+                }}
+                className="rounded-lg bg-[var(--cf-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] disabled:opacity-45"
+              >
+                Apply Audience
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

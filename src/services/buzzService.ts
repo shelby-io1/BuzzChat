@@ -152,7 +152,11 @@ export const buzzService = {
   async createPost(
     authorId: string,
     content: string,
-    visibility: BuzzVisibility = 'public'
+    options?: {
+      visibility?: BuzzVisibility;
+      allowedUserIds?: string[] | null;
+      audienceLabel?: string | null;
+    }
   ): Promise<BuzzPost> {
     const supabase = getSupabaseClient();
     const trimmed = content.trim();
@@ -161,12 +165,20 @@ export const buzzService = {
       throw new Error('Buzz posts must be 280 characters or fewer.');
     }
 
+    const visibility: BuzzVisibility = options?.visibility ?? 'public';
+    const allowedUserIds =
+      visibility === 'custom' ? options?.allowedUserIds ?? [] : null;
+    const audienceLabel =
+      visibility === 'custom' ? options?.audienceLabel?.trim() || null : null;
+
     let { data, error } = await supabase
       .from('buzz_posts')
       .insert({
         author_id: authorId,
         content: trimmed,
         visibility,
+        allowed_user_ids: allowedUserIds,
+        audience_label: audienceLabel,
       })
       .select(
         `
@@ -177,8 +189,11 @@ export const buzzService = {
       )
       .single();
 
-    // Graceful fallback if visibility column migration hasn't been run yet
-    if (error && (error.code === '42703' || error.code === 'PGRST204')) {
+    // Graceful fallback if new audience columns haven't been migrated yet
+    if (
+      error &&
+      (error.code === '42703' || error.code === 'PGRST204' || error.code === '23514')
+    ) {
       const retry = await supabase
         .from('buzz_posts')
         .insert({
@@ -201,6 +216,8 @@ export const buzzService = {
     return {
       ...(data as BuzzPost),
       visibility: (data as BuzzPost).visibility ?? visibility,
+      allowed_user_ids: (data as BuzzPost).allowed_user_ids ?? allowedUserIds,
+      audience_label: (data as BuzzPost).audience_label ?? audienceLabel,
       repost_of: null,
       reply_count: 0,
       repost_count: 0,

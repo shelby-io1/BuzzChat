@@ -226,7 +226,9 @@ create table if not exists public.buzz_posts (
   parent_id uuid references public.buzz_posts(id) on delete cascade,
   repost_of_id uuid references public.buzz_posts(id) on delete cascade,
   content text not null default '',
-  visibility text not null default 'public' check (visibility in ('public', 'connections')),
+  visibility text not null default 'public' check (visibility in ('public', 'connections', 'favorites', 'custom')),
+  allowed_user_ids uuid[],
+  audience_label text,
   created_at timestamptz not null default now(),
   constraint buzz_content_length check (char_length(content) <= 280),
   constraint buzz_content_or_repost check (
@@ -236,6 +238,15 @@ create table if not exists public.buzz_posts (
 
 alter table public.buzz_posts
   add column if not exists visibility text not null default 'public';
+alter table public.buzz_posts
+  add column if not exists allowed_user_ids uuid[];
+alter table public.buzz_posts
+  add column if not exists audience_label text;
+alter table public.buzz_posts
+  drop constraint if exists buzz_posts_visibility_check;
+alter table public.buzz_posts
+  add constraint buzz_posts_visibility_check
+  check (visibility in ('public', 'connections', 'favorites', 'custom'));
 
 create index if not exists idx_buzz_posts_feed
   on public.buzz_posts (created_at desc)
@@ -1164,29 +1175,69 @@ create policy "status_views_update_own"
   using (viewer_id = auth.uid())
   with check (viewer_id = auth.uid());
 
--- BUZZ POSTS POLICIES (Per-post visibility: 'public' = everyone not blocked; 'connections' = accepted chats only)
+create or replace function public.can_view_buzz_post(
+  p_author_id uuid,
+  p_visibility text,
+  p_allowed_user_ids uuid[],
+  p_viewer_id uuid
+)
+returns boolean
+language plpgsql
+security definer
+stable
+set search_path = public
+as $$
+declare
+  v_vis text := coalesce(p_visibility, 'public');
+begin
+  if p_viewer_id is null then
+    return false;
+  end if;
+  if p_author_id = p_viewer_id then
+    return true;
+  end if;
+  if public.is_blocked_between(p_author_id, p_viewer_id) then
+    return false;
+  end if;
+  if v_vis = 'public' then
+    return true;
+  end if;
+  if v_vis = 'custom' then
+    return p_viewer_id = any(coalesce(p_allowed_user_ids, '{}'));
+  end if;
+  if v_vis = 'favorites' then
+    return exists (
+      select 1
+      from public.conversation_members m_author
+      join public.conversation_members m_viewer
+        on m_viewer.conversation_id = m_author.conversation_id
+      join public.conversations c
+        on c.id = m_author.conversation_id
+      where m_author.user_id = p_author_id
+        and m_author.is_favorite = true
+        and m_viewer.user_id = p_viewer_id
+        and c.request_status = 'accepted'
+    );
+  end if;
+  -- 'connections'
+  return exists (
+    select 1
+    from public.conversation_members m1
+    join public.conversation_members m2 on m2.conversation_id = m1.conversation_id
+    join public.conversations c on c.id = m1.conversation_id
+    where m1.user_id = p_viewer_id
+      and m2.user_id = p_author_id
+      and c.request_status = 'accepted'
+  );
+end;
+$$;
+
+-- BUZZ POSTS POLICIES (Per-post audience: public, connections, favorites, custom controlled list)
 drop policy if exists "buzz_posts_select_visible" on public.buzz_posts;
 create policy "buzz_posts_select_visible"
   on public.buzz_posts for select
   to authenticated
-  using (
-    author_id = auth.uid()
-    or (
-      not public.is_blocked_between(author_id, auth.uid())
-      and (
-        coalesce(visibility, 'public') = 'public'
-        or exists (
-          select 1
-          from public.conversation_members m1
-          join public.conversation_members m2 on m2.conversation_id = m1.conversation_id
-          join public.conversations c on c.id = m1.conversation_id
-          where m1.user_id = auth.uid()
-            and m2.user_id = buzz_posts.author_id
-            and c.request_status = 'accepted'
-        )
-      )
-    )
-  );
+  using (public.can_view_buzz_post(author_id, visibility, allowed_user_ids, auth.uid()));
 
 drop policy if exists "buzz_posts_insert_own" on public.buzz_posts;
 create policy "buzz_posts_insert_own"
@@ -1209,24 +1260,7 @@ create policy "buzz_likes_select_visible"
     exists (
       select 1 from public.buzz_posts p
       where p.id = post_id
-        and (
-          p.author_id = auth.uid()
-          or (
-            not public.is_blocked_between(p.author_id, auth.uid())
-            and (
-              coalesce(p.visibility, 'public') = 'public'
-              or exists (
-                select 1
-                from public.conversation_members m1
-                join public.conversation_members m2 on m2.conversation_id = m1.conversation_id
-                join public.conversations c on c.id = m1.conversation_id
-                where m1.user_id = auth.uid()
-                  and m2.user_id = p.author_id
-                  and c.request_status = 'accepted'
-              )
-            )
-          )
-        )
+        and public.can_view_buzz_post(p.author_id, p.visibility, p.allowed_user_ids, auth.uid())
     )
   );
 
@@ -1650,6 +1684,7 @@ grant execute on function public.is_conversation_admin(uuid, uuid) to authentica
 grant execute on function public.is_account_private(uuid) to authenticated;
 grant execute on function public.is_blocked_between(uuid, uuid) to authenticated;
 grant execute on function public.can_view_user_content(uuid, uuid) to authenticated;
+grant execute on function public.can_view_buzz_post(uuid, text, uuid[], uuid) to authenticated;
 grant execute on function public.create_direct_conversation(uuid) to authenticated;
 grant execute on function public.create_group_conversation(text, text, uuid[]) to authenticated;
 grant execute on function public.can_send_message_in_conversation(uuid, uuid, text) to authenticated;

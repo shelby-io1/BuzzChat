@@ -1674,6 +1674,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 currentProfile={profile}
                 isPrivateAccount={settings?.is_private_account ?? false}
                 conversations={conversations}
+                chatLists={chatLists}
                 contactsMap={contactsMap}
                 onReplyToStatus={handleReplyToStatus}
                 onShareBuzzToConversation={handleShareBuzzToConversation}
