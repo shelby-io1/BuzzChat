@@ -101,7 +101,7 @@ export const buzzService = {
     }
 
     const hydrated: BuzzPost[] = rawPosts
-      .map((post) => {
+      .map((post): BuzzPost | null => {
         if (post.repost_of_id) {
           const target = repostTargetMap.get(post.repost_of_id) ?? null;
           // Skip orphaned repost if target is not visible (e.g. private account)

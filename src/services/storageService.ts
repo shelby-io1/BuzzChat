@@ -3,11 +3,21 @@ import { getSupabaseClient } from '../lib/supabase';
 const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
 
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+const inFlightSignedUrls = new Map<string, Promise<string>>();
 
+const ALLOWED_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif']);
 
 function resolveImageMime(file: File): string | null {
-  if (file.type && file.type.startsWith('image/')) return file.type;
+  if (file.type && ALLOWED_IMAGE_MIMES.has(file.type.toLowerCase())) {
+    return file.type.toLowerCase();
+  }
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
   if (!IMAGE_EXTENSIONS.has(ext)) return null;
   if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
@@ -207,20 +217,43 @@ export const storageService = {
       return cached.url;
     }
 
-    const supabase = getSupabaseClient();
-    const { data, error } = await supabase.storage
-      .from('chat-attachments')
-      .createSignedUrl(storagePath, 3600);
+    const pending = inFlightSignedUrls.get(storagePath);
+    if (pending) return pending;
 
-    if (error || !data?.signedUrl) {
-      return '';
-    }
+    const promise = (async () => {
+      const supabase = getSupabaseClient();
+      const { data, error } = await supabase.storage
+        .from('chat-attachments')
+        .createSignedUrl(storagePath, 3600);
 
-    signedUrlCache.set(storagePath, {
-      url: data.signedUrl,
-      expiresAt: Date.now() + 3600 * 1000,
+      if (error || !data?.signedUrl) {
+        if (error) console.error('Failed to sign attachment URL:', error);
+        return '';
+      }
+
+      signedUrlCache.set(storagePath, {
+        url: data.signedUrl,
+        expiresAt: Date.now() + 3600 * 1000,
+      });
+      return data.signedUrl;
+    })().finally(() => {
+      inFlightSignedUrls.delete(storagePath);
     });
-    return data.signedUrl;
+
+    inFlightSignedUrls.set(storagePath, promise);
+    return promise;
+  },
+
+  async deleteAttachment(storagePath: string): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.storage
+      .from('chat-attachments')
+      .remove([storagePath]);
+    if (error) {
+      console.error('Failed to delete attachment from storage:', error);
+    } else {
+      signedUrlCache.delete(storagePath);
+    }
   },
 
   async downloadAttachment(storagePath: string, fileName: string) {

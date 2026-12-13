@@ -1,6 +1,7 @@
 interface ApiRequest {
   method?: string;
   body?: unknown;
+  headers?: Record<string, string | string[] | undefined>;
 }
 
 interface ApiResponse {
@@ -10,11 +11,33 @@ interface ApiResponse {
 }
 
 interface LoginBody {
-  action?: 'signin' | 'resend' | 'verify_otp';
+  action?: 'signin' | 'resend' | 'verify_otp' | 'reset_password';
   identifier?: string;
   password?: string;
   token?: string;
   emailRedirectTo?: string;
+}
+
+// Per-instance sliding-window rate limiter (mitigates brute-force bursts on serverless workers)
+const rateBucket = new Map<string, { count: number; resetAt: number }>();
+const RATE_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX = 20;
+
+function isRateLimited(req: ApiRequest): boolean {
+  const forwarded = req.headers?.['x-forwarded-for'];
+  const ip = (
+    Array.isArray(forwarded) ? forwarded[0] : forwarded || 'unknown'
+  )
+    .split(',')[0]
+    .trim();
+  const now = Date.now();
+  const entry = rateBucket.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    rateBucket.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > RATE_LIMIT_MAX;
 }
 
 function getEnv(): Record<string, string | undefined> {
@@ -90,6 +113,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return res.status(405).json({ error: 'Method not allowed.' });
+  }
+
+  if (isRateLimited(req)) {
+    return res
+      .status(429)
+      .json({ error: 'Too many authentication attempts. Please wait a minute and try again.' });
   }
 
   const env = getEnv();
@@ -240,6 +269,33 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       access_token: payload.access_token,
       refresh_token: payload.refresh_token,
     });
+  }
+
+  if (action === 'reset_password') {
+    // Always return 200 ok even if username does not exist to prevent enumeration
+    if (!resolvedEmail) {
+      return res.status(200).json({ ok: true });
+    }
+
+    const redirectUrl =
+      typeof body.emailRedirectTo === 'string' &&
+      /^https?:\/\/[^\s]+$/i.test(body.emailRedirectTo)
+        ? body.emailRedirectTo
+        : undefined;
+
+    await fetch(`${supabaseUrl}/auth/v1/recover`, {
+      method: 'POST',
+      headers: {
+        apikey: supabaseAnonKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        email: resolvedEmail,
+        ...(redirectUrl ? { redirect_to: redirectUrl } : {}),
+      }),
+    });
+
+    return res.status(200).json({ ok: true });
   }
 
   return res.status(400).json({ error: 'Unsupported auth action.' });

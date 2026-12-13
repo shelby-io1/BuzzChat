@@ -22,6 +22,10 @@ export const LoginPage: React.FC = () => {
   const [otpCode, setOtpCode] = useState('');
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [resending, setResending] = useState(false);
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [resetIdentifier, setResetIdentifier] = useState('');
+  const [sendingReset, setSendingReset] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
 
   if (!authLoading && user) {
     return <Navigate to="/app" replace />;
@@ -94,6 +98,31 @@ export const LoginPage: React.FC = () => {
       setNeedsVerification(true);
     } finally {
       setVerifyingOtp(false);
+    }
+  };
+
+  const handleRequestPasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const target = resetIdentifier.trim() || identifier.trim();
+    if (!target) {
+      setError('Enter your email address or username to reset your password.');
+      return;
+    }
+    setSendingReset(true);
+    setError(null);
+    try {
+      await authService.requestPasswordReset(target);
+      setResetSent(true);
+      showToast(
+        'If an account matches that email or username, a password reset link has been sent.',
+        'success'
+      );
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to send password reset email.'
+      );
+    } finally {
+      setSendingReset(false);
     }
   };
 
@@ -218,12 +247,25 @@ export const LoginPage: React.FC = () => {
             </div>
 
             <div>
-              <label
-                htmlFor="login-password"
-                className="block text-xs font-medium text-[var(--cf-ink)]"
-              >
-                Password
-              </label>
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="login-password"
+                  className="block text-xs font-medium text-[var(--cf-ink)]"
+                >
+                  Password
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotOpen((prev) => !prev);
+                    setResetIdentifier(identifier);
+                    setResetSent(false);
+                  }}
+                  className="text-xs font-medium text-[var(--cf-accent)] hover:underline"
+                >
+                  {forgotOpen ? 'Cancel reset' : 'Forgot password?'}
+                </button>
+              </div>
               <div className="relative mt-1.5">
                 <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cf-muted)]" />
                 <input
@@ -260,6 +302,45 @@ export const LoginPage: React.FC = () => {
               {!submitting && <ArrowRight className="h-4 w-4" />}
             </button>
           </form>
+
+          {forgotOpen && (
+            <form
+              onSubmit={handleRequestPasswordReset}
+              className="mt-4 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-3"
+              noValidate
+            >
+              <div>
+                <p className="text-xs font-semibold text-[var(--cf-ink)]">
+                  Reset your password
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--cf-muted)]">
+                  Enter your email address or username and we&apos;ll email you a recovery link.
+                </p>
+              </div>
+              {resetSent ? (
+                <p className="rounded-lg bg-[var(--cf-canvas)] px-3 py-2 text-xs text-[var(--cf-accent)] font-medium">
+                  Check your inbox for your BuzzChat password reset link.
+                </p>
+              ) : (
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={resetIdentifier}
+                    onChange={(e) => setResetIdentifier(e.target.value)}
+                    placeholder="name@example.com or @username"
+                    className="min-w-0 flex-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs text-[var(--cf-ink)] focus:border-[var(--cf-accent)] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sendingReset}
+                    className="shrink-0 rounded-lg bg-[var(--cf-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] disabled:opacity-50"
+                  >
+                    {sendingReset ? 'Sending...' : 'Send Link'}
+                  </button>
+                </div>
+              )}
+            </form>
+          )}
 
           <p className="mt-6 text-center text-sm text-[var(--cf-muted)]">
             New to BuzzChat?{' '}

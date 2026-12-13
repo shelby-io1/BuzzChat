@@ -178,6 +178,7 @@ export const messageService = {
 
   async sendMessage(params: {
     id: string;
+    clientId?: string;
     conversationId: string;
     senderId: string;
     content: string;
@@ -206,6 +207,9 @@ export const messageService = {
       content: params.content,
       message_type: params.messageType,
     };
+    if (params.clientId) {
+      basePayload.client_id = params.clientId;
+    }
     if (params.isForwarded) {
       basePayload.is_forwarded = true;
     }
@@ -216,8 +220,9 @@ export const messageService = {
       .select('*, sender:profiles!messages_sender_id_fkey(*)')
       .single();
 
-    if (error && params.isForwarded && isMissingRelationOrColumnError(error)) {
+    if (error && isMissingRelationOrColumnError(error)) {
       delete basePayload.is_forwarded;
+      delete basePayload.client_id;
       const retry = await supabase
         .from('messages')
         .insert(basePayload)
@@ -225,6 +230,12 @@ export const messageService = {
         .single();
       inserted = retry.data;
       error = retry.error;
+    }
+
+    // Idempotent retry: if this message ID / client_id was already persisted, fetch it cleanly
+    if (error && (error as { code?: string }).code === '23505') {
+      const existing = await this.fetchMessageById(params.id);
+      if (existing) return existing;
     }
 
     if (error) throw error;
@@ -393,13 +404,28 @@ export const messageService = {
     sendReadReceipt: boolean
   ) {
     const supabase = getSupabaseClient();
-    const now = new Date().toISOString();
 
-    await supabase
+    // Prefer server-authoritative RPC (uses server now() and preserves original delivered_at)
+    const { error: rpcError } = await supabase.rpc('mark_messages_read', {
+      p_conversation_id: conversationId,
+      p_message_ids: messageIds.length > 0 ? messageIds : null,
+    });
+
+    if (!rpcError) return;
+
+    const rpcCode = (rpcError as { code?: string }).code;
+    if (rpcCode !== 'PGRST202' && rpcCode !== '42883') {
+      throw rpcError;
+    }
+
+    // Legacy fallback if migration 002 hasn't been applied yet
+    const now = new Date().toISOString();
+    const { error: memberErr } = await supabase
       .from('conversation_members')
       .update({ last_read_at: now })
       .eq('conversation_id', conversationId)
       .eq('user_id', userId);
+    if (memberErr) throw memberErr;
 
     if (messageIds.length === 0) return;
 

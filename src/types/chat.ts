@@ -2,6 +2,11 @@ export type ConversationType = 'direct' | 'group';
 export type GroupKind = 'standard' | 'anonymous' | 'channel';
 export type RequestStatus = 'pending' | 'accepted';
 export type MemberRole = 'admin' | 'member';
+export type CommunityMemberRole = 'admin' | 'moderator' | 'member';
+export type AppRole = 'user' | 'moderator' | 'admin';
+export type AccountStatus = 'active' | 'suspended' | 'banned';
+export type PrivacyScope = 'everyone' | 'contacts' | 'nobody';
+export type StatusAudience = 'public' | 'contacts' | 'excluded';
 export type MessageType = 'text' | 'image' | 'document';
 export type ThemePreference = 'light' | 'dark' | 'system' | 'custom';
 export type WallpaperPattern = 'none' | 'doodle' | 'dots' | 'grid' | 'diagonal';
@@ -34,6 +39,9 @@ export interface Profile {
   created_at: string;
   updated_at: string;
   is_private_account?: boolean;
+  app_role?: AppRole;
+  account_status?: AccountStatus;
+  suspended_until?: string | null;
 }
 
 export interface UserSettings {
@@ -42,9 +50,26 @@ export interface UserSettings {
   custom_theme?: CustomThemeConfig | null;
   desktop_notifications: boolean;
   sound_enabled: boolean;
+  notify_direct_messages?: boolean;
+  notify_group_messages?: boolean;
+  notify_community_updates?: boolean;
+  notify_mentions?: boolean;
+  notify_reactions?: boolean;
+  notify_status_updates?: boolean;
+  notify_events?: boolean;
+  show_message_previews?: boolean;
+  dnd_enabled?: boolean;
+  dnd_start_time?: string | null;
+  dnd_end_time?: string | null;
   show_online_status: boolean;
+  show_last_seen?: boolean;
   show_read_receipts: boolean;
+  show_typing_indicators?: boolean;
   allow_search_by_name: boolean;
+  who_can_message?: PrivacyScope;
+  who_can_add_to_groups?: PrivacyScope;
+  status_audience?: StatusAudience;
+  status_excluded_user_ids?: string[];
   show_deleted_notice: boolean;
   show_forwarded_label?: boolean;
   anonymous_status_viewing?: boolean;
@@ -73,6 +98,7 @@ export interface ConversationMember {
   is_pinned: boolean;
   is_archived: boolean;
   is_muted: boolean;
+  muted_until?: string | null;
   is_favorite?: boolean;
   is_locked?: boolean;
   cleared_at?: string | null;
@@ -168,7 +194,14 @@ export interface Message {
   receipts?: MessageReceipt[];
   reactions?: MessageReaction[];
   poll?: Poll | null;
+  client_id?: string | null;
   optimistic_status?: 'sending' | 'failed';
+  optimistic_error?: string | null;
+  failed_payload?: {
+    content: string;
+    file?: File | null;
+    replyToId?: string | null;
+  };
 }
 
 export interface Conversation {
@@ -194,7 +227,7 @@ export interface Conversation {
 export interface CommunityMember {
   community_id: string;
   user_id: string;
-  role: MemberRole;
+  role: CommunityMemberRole;
   joined_at: string;
   profile?: Profile;
 }
@@ -278,4 +311,151 @@ export interface UserBlock {
   blocked_profile?: Profile;
 }
 
-export type RailTab = 'chats' | 'groups' | 'buzz' | 'calls' | 'search' | 'profile';
+export type NotificationType =
+  | 'direct_message'
+  | 'group_message'
+  | 'mention'
+  | 'reply'
+  | 'reaction'
+  | 'contact_request'
+  | 'group_invite'
+  | 'community_invite'
+  | 'community_announcement'
+  | 'status_interaction'
+  | 'event_invite'
+  | 'moderation_warning'
+  | 'security_alert';
+
+export interface AppNotification {
+  id: string;
+  user_id: string;
+  actor_id: string | null;
+  type: NotificationType;
+  title: string;
+  body: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  conversation_id: string | null;
+  metadata: Record<string, unknown>;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+}
+
+export type GlobalSearchCategory =
+  | 'all'
+  | 'people'
+  | 'conversations'
+  | 'messages'
+  | 'groups'
+  | 'communities'
+  | 'channels'
+  | 'buzz'
+  | 'files';
+
+export interface GlobalSearchResult {
+  category: Exclude<GlobalSearchCategory, 'all'>;
+  item_id: string;
+  title: string;
+  subtitle: string;
+  snippet: string;
+  avatar_url: string | null;
+  conversation_id: string | null;
+  created_at: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface UserSessionRecord {
+  id: string;
+  user_id: string;
+  session_key: string;
+  device_name: string;
+  browser: string;
+  os: string;
+  is_active: boolean;
+  created_at: string;
+  last_active_at: string;
+  revoked_at: string | null;
+}
+
+export interface SecurityEvent {
+  id: string;
+  user_id: string;
+  event_type: string;
+  summary: string;
+  device_info: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export type ReportTargetType =
+  | 'account'
+  | 'message'
+  | 'post'
+  | 'status'
+  | 'community'
+  | 'community_member'
+  | 'attachment';
+
+export type ReportReason =
+  | 'spam'
+  | 'harassment'
+  | 'bullying'
+  | 'impersonation'
+  | 'hate_or_abuse'
+  | 'sexual_or_inappropriate'
+  | 'threats_or_violence'
+  | 'scam_or_fraud'
+  | 'copyright'
+  | 'other';
+
+export type ReportStatus = 'pending' | 'under_review' | 'resolved' | 'rejected';
+
+export interface ModerationReport {
+  id: string;
+  reporter_id: string;
+  target_type: ReportTargetType;
+  target_id: string;
+  target_user_id: string | null;
+  community_id: string | null;
+  reason: ReportReason;
+  details: string;
+  evidence_snapshot: Record<string, unknown>;
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  status: ReportStatus;
+  assigned_moderator_id: string | null;
+  moderator_notes: string | null;
+  resolved_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModerationAction {
+  id: string;
+  moderator_id: string | null;
+  scope: 'platform' | 'community';
+  target_type: string;
+  target_id: string;
+  target_user_id: string | null;
+  community_id: string | null;
+  report_id: string | null;
+  action_type: string;
+  reason: string;
+  duration_hours: number | null;
+  expires_at: string | null;
+  created_at: string;
+}
+
+export interface ModerationAppeal {
+  id: string;
+  user_id: string;
+  action_id: string;
+  explanation: string;
+  status: 'pending' | 'under_review' | 'approved' | 'denied';
+  reviewer_id: string | null;
+  reviewer_response: string | null;
+  decided_at: string | null;
+  created_at: string;
+}
+
+export type RailTab = 'chats' | 'groups' | 'buzz' | 'calls' | 'search' | 'profile' | 'moderation';

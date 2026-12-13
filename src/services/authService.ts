@@ -7,7 +7,7 @@ function isEmailIdentifier(identifier: string): boolean {
 }
 
 async function callServerLoginApi(payload: {
-  action: 'signin' | 'resend' | 'verify_otp';
+  action: 'signin' | 'resend' | 'verify_otp' | 'reset_password';
   identifier: string;
   password?: string;
   token?: string;
@@ -191,6 +191,169 @@ export const authService = {
     const supabase = getSupabaseClient();
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) throw error;
+  },
+
+  async requestPasswordReset(identifier: string): Promise<void> {
+    const trimmed = identifier.trim();
+    if (!trimmed) {
+      throw new Error('Please enter your email address or username.');
+    }
+    const redirectTo = `${window.location.origin}/reset-password`;
+    const supabase = getSupabaseClient();
+
+    if (isEmailIdentifier(trimmed)) {
+      const { error } = await supabase.auth.resetPasswordForEmail(
+        trimmed.toLowerCase(),
+        { redirectTo }
+      );
+      if (error) throw error;
+      return;
+    }
+
+    await callServerLoginApi({
+      action: 'reset_password',
+      identifier: trimmed,
+      emailRedirectTo: redirectTo,
+    });
+  },
+
+  async reauthenticate(email: string, currentPassword: string): Promise<void> {
+    if (!email || !currentPassword) {
+      throw new Error('Please enter your current password to verify your identity.');
+    }
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim().toLowerCase(),
+      password: currentPassword,
+    });
+    if (error) {
+      throw new Error('Current password is incorrect.');
+    }
+  },
+
+  async changePasswordWithReauth(
+    currentEmail: string,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<void> {
+    await this.reauthenticate(currentEmail, currentPassword);
+    await this.updatePassword(newPassword);
+  },
+
+  async changeEmailWithReauth(
+    currentEmail: string,
+    currentPassword: string,
+    newEmail: string
+  ): Promise<void> {
+    const cleanNew = newEmail.trim().toLowerCase();
+    if (!cleanNew || !cleanNew.includes('@')) {
+      throw new Error('Please enter a valid new email address.');
+    }
+    if (cleanNew === currentEmail.trim().toLowerCase()) {
+      throw new Error('New email must be different from your current email.');
+    }
+    await this.reauthenticate(currentEmail, currentPassword);
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.auth.updateUser(
+      { email: cleanNew },
+      { emailRedirectTo: `${window.location.origin}/app/settings` }
+    );
+    if (error) throw error;
+  },
+
+  async deleteAccount(currentPassword: string): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token;
+    if (!token) {
+      throw new Error('You must be signed in to delete your account.');
+    }
+
+    const res = await fetch('/api/account', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        action: 'delete_account',
+        password: currentPassword,
+      }),
+    });
+
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error(
+        'Account deletion requires the deployed /api/account endpoint.'
+      );
+    }
+
+    const payload = (await res.json()) as { error?: string; ok?: boolean };
+    if (!res.ok) {
+      throw new Error(payload.error || 'Unable to delete account.');
+    }
+
+    await supabase.auth.signOut().catch(() => undefined);
+  },
+
+  async exportFullAccountData(userId: string, email: string | undefined) {
+    const supabase = getSupabaseClient();
+    const [
+      profileRes,
+      settingsRes,
+      contactsRes,
+      blocksRes,
+      messagesRes,
+      buzzRes,
+      statusesRes,
+      securityRes,
+    ] = await Promise.all([
+      supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
+      supabase.from('user_settings').select('*').eq('user_id', userId).maybeSingle(),
+      supabase.from('contacts').select('id, contact_user_id, nickname, created_at').eq('owner_id', userId),
+      supabase.from('user_blocks').select('blocked_id, created_at').eq('blocker_id', userId),
+      supabase
+        .from('messages')
+        .select('id, conversation_id, content, message_type, created_at, edited_at, deleted_at')
+        .eq('sender_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(500),
+      supabase
+        .from('buzz_posts')
+        .select('id, content, visibility, created_at')
+        .eq('author_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(200),
+      supabase
+        .from('user_statuses')
+        .select('id, media_type, content, created_at, expires_at')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(100),
+      supabase
+        .from('security_events')
+        .select('event_type, summary, device_info, created_at')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(100),
+    ]);
+
+    return {
+      exportedAt: new Date().toISOString(),
+      app: 'BuzzChat',
+      account: {
+        id: userId,
+        email: email ?? null,
+        profile: profileRes.data ?? null,
+      },
+      settings: settingsRes.data ?? null,
+      contacts: contactsRes.data ?? [],
+      blocked_users: blocksRes.data ?? [],
+      messages_sent: messagesRes.data ?? [],
+      buzz_posts: buzzRes.data ?? [],
+      statuses: statusesRes.data ?? [],
+      security_events: securityRes.error ? [] : (securityRes.data ?? []),
+    };
   },
 
   async ensureProfile(userId: string, email: string | undefined, metadata?: Record<string, unknown>): Promise<Profile> {

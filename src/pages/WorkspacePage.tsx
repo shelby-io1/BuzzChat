@@ -11,6 +11,11 @@ import { communityService } from '../services/communityService';
 import { contactService } from '../services/contactService';
 import { conversationService } from '../services/conversationService';
 import { messageService } from '../services/messageService';
+import {
+  isWithinDndWindow,
+  notificationService,
+} from '../services/notificationService';
+import { sessionService } from '../services/sessionService';
 import { NavigationRail } from '../components/workspace/NavigationRail';
 import {
   ConversationListPane,
@@ -21,6 +26,7 @@ import { CallsPane } from '../components/workspace/CallsPane';
 import { BuzzPane } from '../components/workspace/BuzzPane';
 import { SearchPane } from '../components/workspace/SearchPane';
 import { ProfilePane } from '../components/workspace/ProfilePane';
+import { ModerationPane } from '../components/workspace/ModerationPane';
 import { ConversationPanel } from '../components/chat/ConversationPanel';
 import { InfoDrawer } from '../components/chat/InfoDrawer';
 import { CallModal } from '../components/modals/CallModal';
@@ -31,6 +37,8 @@ import { ForwardMessageModal } from '../components/modals/ForwardMessageModal';
 import { MediaLightbox } from '../components/modals/MediaLightbox';
 import { NewChatModal } from '../components/modals/NewChatModal';
 import { NewGroupModal } from '../components/modals/NewGroupModal';
+import { NotificationDrawer } from '../components/modals/NotificationDrawer';
+import { ReportModal } from '../components/modals/ReportModal';
 import { ShareHandleModal } from '../components/modals/ShareHandleModal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { BuzzChatMark } from '../components/ui/BuzzChatLogo';
@@ -43,6 +51,7 @@ import { encodeCallLogMessage, formatCallLogPreview } from '../utils/callHelpers
 import { parsePollMessageMarker } from '../utils/pollHelpers';
 import { getConversationDisplay } from '../utils/conversationHelpers';
 import type {
+  AppNotification,
   Attachment,
   BuzzPost,
   ChatList,
@@ -58,6 +67,7 @@ import type {
   PollVote,
   Profile,
   RailTab,
+  ReportTargetType,
   UserBlock,
   UserStatus,
 } from '../types/chat';
@@ -121,6 +131,21 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     Map<string, Map<string, string>>
   >(new Map());
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
+  const [realtimeStatus, setRealtimeStatus] = useState<
+    'connected' | 'reconnecting' | 'disconnected'
+  >('connected');
+
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationsMissingTable, setNotificationsMissingTable] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [reportModalState, setReportModalState] = useState<{
+    open: boolean;
+    targetType: ReportTargetType;
+    targetId: string;
+    targetLabel?: string;
+    communityId?: string | null;
+  } | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [messageSearchResults, setMessageSearchResults] = useState<Message[]>([]);
@@ -149,9 +174,37 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const [deletingConv, setDeletingConv] = useState(false);
 
   const activeConversationId = routeConversationId ?? null;
+  const activeConversationIdRef = useRef<string | null>(activeConversationId);
+  activeConversationIdRef.current = activeConversationId;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const convReloadTimerRef = useRef<number | null>(null);
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConversationId) ?? null,
     [conversations, activeConversationId]
+  );
+
+  const isCommunityModerator = useMemo(
+    () =>
+      communities.some((comm) =>
+        comm.members.some(
+          (m) =>
+            m.user_id === currentUserId &&
+            (m.role === 'admin' || m.role === 'moderator')
+        )
+      ),
+    [communities, currentUserId]
+  );
+
+  const canAccessModeration = Boolean(
+    profile?.app_role === 'moderator' ||
+      profile?.app_role === 'admin' ||
+      isCommunityModerator
+  );
+
+  const unreadNotificationsCount = useMemo(
+    () => notifications.filter((n) => !n.is_read).length,
+    [notifications]
   );
 
   const contactsMap = useMemo(() => {
@@ -245,17 +298,29 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     setChatViewMode(initialShowArchived ? 'archived' : 'chats');
   }, [initialShowArchived]);
 
-  // Network status listener
+  // Record active browser session heartbeat once authenticated
   useEffect(() => {
-    const handleOnline = () => setIsOffline(false);
-    const handleOffline = () => setIsOffline(true);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
+    if (!currentUserId) return;
+    void sessionService.recordCurrentSession();
+  }, [currentUserId]);
+
+  const loadNotifications = useCallback(async () => {
+    if (!currentUserId) return;
+    setNotificationsLoading(true);
+    try {
+      const res = await notificationService.listNotifications(50);
+      setNotifications(res.notifications);
+      setNotificationsMissingTable(res.missingTable);
+    } catch (err) {
+      console.error('Failed to load notifications:', err);
+    } finally {
+      setNotificationsLoading(false);
+    }
+  }, [currentUserId]);
+
+  useEffect(() => {
+    void loadNotifications();
+  }, [loadNotifications]);
 
   const loadConversations = useCallback(async () => {
     if (!currentUserId) return;
@@ -271,6 +336,52 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       setLoadingConversations(false);
     }
   }, [currentUserId, showToast]);
+
+  // Network status & tab visibility catch-up listener
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOffline(false);
+      void loadConversations();
+      void loadNotifications();
+      void messageService.markAllPendingDelivered();
+    };
+    const handleOffline = () => {
+      setIsOffline(true);
+      setRealtimeStatus('disconnected');
+    };
+    const handleVisibility = () => {
+      if (!document.hidden && navigator.onLine) {
+        void loadConversations();
+        void loadNotifications();
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [loadConversations, loadNotifications]);
+
+  const scheduleLoadConversations = useCallback(() => {
+    if (convReloadTimerRef.current) {
+      window.clearTimeout(convReloadTimerRef.current);
+    }
+    convReloadTimerRef.current = window.setTimeout(() => {
+      convReloadTimerRef.current = null;
+      void loadConversations();
+    }, 280);
+  }, [loadConversations]);
+
+  useEffect(() => {
+    return () => {
+      if (convReloadTimerRef.current) {
+        window.clearTimeout(convReloadTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleLogCallEvent = useCallback(
     async (event: CallLogEvent) => {
@@ -520,7 +631,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     };
   }, [currentUserId, settings?.show_online_status]);
 
-  // Global Conversation & Notification Sync Channel
+  // Global Conversation & Notification Sync Channel (uses refs so switching chats never tears down the subscription)
   useEffect(() => {
     const client = supabase;
     if (!client || !currentUserId) return;
@@ -531,14 +642,26 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         'postgres_changes',
         { event: '*', schema: 'public', table: 'conversation_members' },
         () => {
-          void loadConversations();
+          scheduleLoadConversations();
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'conversations' },
         () => {
-          void loadConversations();
+          scheduleLoadConversations();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${currentUserId}`,
+        },
+        () => {
+          void loadNotifications();
         }
       )
       .on(
@@ -546,13 +669,14 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         { event: 'INSERT', schema: 'public', table: 'messages' },
         (payload) => {
           const newMsg = payload.new as Message;
-          void loadConversations();
+          scheduleLoadConversations();
 
-          if (
-            newMsg.sender_id !== currentUserId &&
-            newMsg.conversation_id !== activeConversationId
-          ) {
-            // Immediately reflect unread count so All Chats / Unread dots light up without waiting
+          const currentActiveId = activeConversationIdRef.current;
+          const liveSettings = settingsRef.current;
+          const isIncoming = newMsg.sender_id !== currentUserId;
+          const isDifferentChat = newMsg.conversation_id !== currentActiveId;
+
+          if (isIncoming && isDifferentChat) {
             setConversations((prev) =>
               prev.map((c) =>
                 c.id === newMsg.conversation_id
@@ -569,56 +693,93 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   : c
               )
             );
+          }
 
+          if (isIncoming && (isDifferentChat || document.hidden)) {
             const conv = conversationsRef.current.find(
               (c) => c.id === newMsg.conversation_id
             );
             const isPendingRequest =
               conv?.type === 'direct' && conv.request_status === 'pending';
 
-            // Mark delivered immediately since this user is online in BuzzChat
             if (!isPendingRequest) {
               void messageService.markMessageDelivered(newMsg.id, currentUserId);
             }
 
             const myMem = conv?.members.find((m) => m.user_id === currentUserId);
-            const isMuted = myMem?.is_muted ?? false;
+            const isMutedNow =
+              Boolean(myMem?.is_muted) ||
+              Boolean(
+                myMem?.muted_until &&
+                  new Date(myMem.muted_until).getTime() > Date.now()
+              );
             const isLocked = myMem?.is_locked ?? false;
+            const inDnd = isWithinDndWindow(liveSettings);
+            const categoryAllowed =
+              conv?.type === 'group'
+                ? (liveSettings?.notify_group_messages ?? true)
+                : (liveSettings?.notify_direct_messages ?? true);
 
-            if (!isMuted && !blockedUserIdsRef.current.has(newMsg.sender_id)) {
-              if (settings?.sound_enabled ?? true) {
+            if (
+              !isMutedNow &&
+              !inDnd &&
+              categoryAllowed &&
+              !blockedUserIdsRef.current.has(newMsg.sender_id)
+            ) {
+              if (liveSettings?.sound_enabled ?? true) {
                 playNotificationChime();
               }
               if (
-                (settings?.desktop_notifications ?? true) &&
+                (liveSettings?.desktop_notifications ?? true) &&
                 'Notification' in window &&
                 Notification.permission === 'granted' &&
                 document.hidden
               ) {
-                new Notification('New BuzzChat message', {
-                  body: isLocked
-                    ? 'New message in a locked chat'
-                    : formatCallLogPreview(newMsg.content) ||
-                      newMsg.content ||
-                      'Sent an attachment',
+                const showPreviews = liveSettings?.show_message_previews ?? true;
+                const convTitle = conv?.title || 'BuzzChat';
+                const notif = new Notification(`BuzzChat · ${convTitle}`, {
+                  body:
+                    isLocked || !showPreviews
+                      ? 'You received a new message'
+                      : formatCallLogPreview(newMsg.content) ||
+                        newMsg.content ||
+                        'Sent an attachment',
+                  tag: `buzzchat_conv_${newMsg.conversation_id}`,
                 });
+                notif.onclick = () => {
+                  window.focus();
+                  const targetPath =
+                    conv?.type === 'group'
+                      ? `/app/groups/${newMsg.conversation_id}`
+                      : `/app/chat/${newMsg.conversation_id}`;
+                  navigate(targetPath);
+                  notif.close();
+                };
               }
             }
           }
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          setRealtimeStatus('connected');
+          scheduleLoadConversations();
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setRealtimeStatus('reconnecting');
+        } else if (status === 'CLOSED') {
+          setRealtimeStatus('disconnected');
+        }
+      });
 
     return () => {
       void client.removeChannel(channel);
     };
   }, [
     currentUserId,
-    activeConversationId,
-    loadConversations,
-    settings?.desktop_notifications,
-    settings?.sound_enabled,
+    scheduleLoadConversations,
+    loadNotifications,
     playNotificationChime,
+    navigate,
   ]);
 
   // Load Active Conversation Messages & Attachments + Mark Read
@@ -1132,6 +1293,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       navigate('/app/calls');
     } else if (tab === 'search') {
       navigate('/app/search');
+    } else if (tab === 'moderation') {
+      navigate('/app/moderation');
     } else if (tab === 'profile') {
       navigate('/app/profile');
     } else {
@@ -1289,6 +1452,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const handleTyping = useCallback(() => {
     const channel = activeConvChannelRef.current;
     if (!channel || !profile) return;
+    if (!(settingsRef.current?.show_typing_indicators ?? true)) return;
     const now = Date.now();
     if (now - lastTypingEmitRef.current < 1500) return;
     lastTypingEmitRef.current = now;
@@ -1332,6 +1496,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 
     const optimistic: Message = {
       id: messageId,
+      client_id: messageId,
       conversation_id: activeConversationId,
       sender_id: currentUserId,
       reply_to_id: params.replyToId,
@@ -1346,6 +1511,11 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       receipts: [],
       reactions: [],
       optimistic_status: 'sending',
+      failed_payload: {
+        content: params.content,
+        file: params.file,
+        replyToId: params.replyToId,
+      },
     };
 
     setUnreadDividerInfo(null);
@@ -1354,6 +1524,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     try {
       const saved = await messageService.sendMessage({
         id: messageId,
+        clientId: messageId,
         conversationId: activeConversationId,
         senderId: currentUserId,
         content: params.content,
@@ -1365,25 +1536,88 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       setMessages((prev) =>
         prev.map((m) =>
           m.id === messageId
-            ? { ...saved, reply_to: replyTarget, optimistic_status: undefined }
+            ? {
+                ...saved,
+                reply_to: replyTarget,
+                optimistic_status: undefined,
+                optimistic_error: null,
+                failed_payload: undefined,
+              }
             : m
         )
       );
       if (saved.attachments && saved.attachments.length > 0) {
         setDrawerAttachments((prev) => [...(saved.attachments ?? []), ...prev]);
       }
-      void loadConversations();
+      scheduleLoadConversations();
     } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : 'Message failed to send.';
       setMessages((prev) =>
         prev.map((m) =>
-          m.id === messageId ? { ...m, optimistic_status: 'failed' } : m
+          m.id === messageId
+            ? { ...m, optimistic_status: 'failed', optimistic_error: errMsg }
+            : m
         )
       );
-      showToast(
-        err instanceof Error ? err.message : 'Message failed to send.',
-        'error'
-      );
+      showToast(errMsg, 'error');
     }
+  };
+
+  const handleRetryFailedMessage = async (failedMsg: Message) => {
+    if (!currentUserId || !failedMsg.failed_payload) return;
+    const payload = failedMsg.failed_payload;
+    const replyTarget = failedMsg.reply_to ?? null;
+
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === failedMsg.id
+          ? { ...m, optimistic_status: 'sending', optimistic_error: null }
+          : m
+      )
+    );
+
+    try {
+      const saved = await messageService.sendMessage({
+        id: failedMsg.id,
+        clientId: failedMsg.client_id ?? failedMsg.id,
+        conversationId: failedMsg.conversation_id,
+        senderId: currentUserId,
+        content: payload.content,
+        messageType: failedMsg.message_type,
+        replyToId: payload.replyToId ?? null,
+        file: payload.file ?? null,
+      });
+
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === failedMsg.id
+            ? {
+                ...saved,
+                reply_to: replyTarget,
+                optimistic_status: undefined,
+                optimistic_error: null,
+                failed_payload: undefined,
+              }
+            : m
+        )
+      );
+      scheduleLoadConversations();
+      showToast('Message sent.', 'success');
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : 'Retry failed.';
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === failedMsg.id
+            ? { ...m, optimistic_status: 'failed', optimistic_error: errMsg }
+            : m
+        )
+      );
+      showToast(errMsg, 'error');
+    }
+  };
+
+  const handleDismissFailedMessage = (messageId: string) => {
+    setMessages((prev) => prev.filter((m) => m.id !== messageId));
   };
 
   const handleEditMessage = async (messageId: string, content: string) => {
@@ -1991,14 +2225,18 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--cf-canvas)] text-[var(--cf-ink)]">
-      {/* Offline Banner */}
-      {isOffline && (
+      {/* Offline / Realtime Reconnecting Banner */}
+      {(isOffline || realtimeStatus === 'reconnecting') && (
         <div
           role="status"
           className="flex items-center justify-center gap-2 border-b border-[var(--cf-border)] bg-[var(--cf-danger-bg)] px-4 py-1.5 text-xs font-medium text-[var(--cf-danger)]"
         >
           <WifiOff className="h-3.5 w-3.5" />
-          <span>You appear offline. Reconnecting automatically when network returns.</span>
+          <span>
+            {isOffline
+              ? 'You appear offline. Reconnecting automatically when network returns.'
+              : 'Realtime connection interrupted. Reconnecting and syncing messages...'}
+          </span>
         </div>
       )}
 
@@ -2011,20 +2249,29 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             onSelectTab={handleSelectTab}
             totalUnread={totalUnread}
             groupsUnread={groupsUnread}
+            notificationsUnread={unreadNotificationsCount}
+            onOpenNotifications={() => setNotificationsOpen(true)}
+            showModerationTab={canAccessModeration}
             profile={profile}
             onSignOutRequest={() => setConfirmSignOut(true)}
           />
         </div>
 
-        {/* Left Sidebar Pane (expands full-width on Buzz tab, hidden on mobile when a chat is active) */}
+        {/* Left Sidebar Pane (expands full-width on Buzz/Moderation tabs, hidden on mobile when a chat is active) */}
         <aside
-          aria-label={activeTab === 'buzz' ? 'Buzz timeline' : 'Workspace sidebar'}
+          aria-label={
+            activeTab === 'buzz'
+              ? 'Buzz timeline'
+              : activeTab === 'moderation'
+                ? 'Moderation dashboard'
+                : 'Workspace sidebar'
+          }
           className={`${
             activeConversation
               ? 'hidden md:flex'
               : 'flex flex-1'
           } ${
-            activeTab === 'buzz' && !activeConversation
+            (activeTab === 'buzz' || activeTab === 'moderation') && !activeConversation
               ? 'w-full flex-1'
               : 'w-full md:flex-none md:w-80 lg:w-[340px] shrink-0 md:border-r border-[var(--cf-border)]'
           } flex-col min-h-0`}
@@ -2196,11 +2443,19 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 onStartDirectChat={handleStartDirectChat}
                 onOpenConversation={handleSelectConversation}
                 onOpenShareHandle={() => setShareHandleOpen(true)}
+                onOpenTab={(targetTab) => handleSelectTab(targetTab)}
                 onInspectProfile={(p) => {
                   setInspectedProfile(p);
                   setInfoOpen(true);
                   if (activeConversationId) navigate('/app/search');
                 }}
+              />
+            )}
+
+            {activeTab === 'moderation' && (
+              <ModerationPane
+                currentProfile={profile}
+                isCommunityModerator={isCommunityModerator}
               />
             )}
 
@@ -2239,6 +2494,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               onSelectTab={handleSelectTab}
               totalUnread={totalUnread}
               groupsUnread={groupsUnread}
+              notificationsUnread={unreadNotificationsCount}
+              onOpenNotifications={() => setNotificationsOpen(true)}
+              showModerationTab={canAccessModeration}
               profile={profile}
               onSignOutRequest={() => setConfirmSignOut(true)}
             />
@@ -2250,7 +2508,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           className={`${
             activeConversation
               ? 'flex'
-              : activeTab === 'buzz'
+              : activeTab === 'buzz' || activeTab === 'moderation'
                 ? 'hidden'
                 : 'hidden md:flex'
           } min-h-0 min-w-0 flex-1 flex-col bg-[var(--cf-canvas)]`}
@@ -2293,6 +2551,19 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               onRequestForward={setMessageToForward}
               onUpdateAnonymousIdentity={handleUpdateAnonymousIdentity}
               onEditMessage={handleEditMessage}
+              onRetryFailedMessage={(msg) => void handleRetryFailedMessage(msg)}
+              onDismissFailedMessage={handleDismissFailedMessage}
+              onReportMessage={(msg) =>
+                setReportModalState({
+                  open: true,
+                  targetType: 'message',
+                  targetId: msg.id,
+                  targetLabel: msg.content
+                    ? `"${msg.content.slice(0, 60)}"`
+                    : 'Message attachment',
+                  communityId: activeConversation.community_id ?? null,
+                })
+              }
               onDeleteMessageForMe={handleDeleteMessageForMe}
               onDeleteMessageForEveryone={handleDeleteMessageForEveryone}
               onToggleReaction={handleToggleReaction}
@@ -2569,6 +2840,48 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         onConfirm={handleConfirmDeleteConversation}
         onCancel={() => setConversationToDelete(null)}
       />
+
+      <NotificationDrawer
+        open={notificationsOpen}
+        notifications={notifications}
+        loading={notificationsLoading}
+        missingTable={notificationsMissingTable}
+        onClose={() => setNotificationsOpen(false)}
+        onSelectNotification={(notif) => {
+          setNotificationsOpen(false);
+          if (notif.conversation_id) {
+            handleSelectConversation(notif.conversation_id);
+          } else if (notif.type === 'moderation_warning') {
+            setActiveTab('profile');
+            navigate('/app/settings');
+          }
+        }}
+        onMarkRead={async (id) => {
+          await notificationService.markRead(id);
+          setNotifications((prev) =>
+            prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))
+          );
+        }}
+        onMarkAllRead={async () => {
+          await notificationService.markAllRead(currentUserId);
+          setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+        }}
+        onDelete={async (id) => {
+          await notificationService.deleteNotification(id);
+          setNotifications((prev) => prev.filter((n) => n.id !== id));
+        }}
+      />
+
+      {reportModalState && (
+        <ReportModal
+          open={reportModalState.open}
+          targetType={reportModalState.targetType}
+          targetId={reportModalState.targetId}
+          targetLabel={reportModalState.targetLabel}
+          communityId={reportModalState.communityId}
+          onClose={() => setReportModalState(null)}
+        />
+      )}
 
       <ConfirmDialog
         open={confirmSignOut}

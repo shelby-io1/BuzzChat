@@ -1,9 +1,11 @@
 import React from 'react';
 import {
+  Bell,
   LogOut,
   MessageSquare,
   Phone,
   Search,
+  Shield,
   UserCircle2,
   Users,
   Zap,
@@ -17,6 +19,9 @@ interface NavigationRailProps {
   onSelectTab: (tab: RailTab) => void;
   totalUnread: number;
   groupsUnread?: number;
+  notificationsUnread?: number;
+  onOpenNotifications?: () => void;
+  showModerationTab?: boolean;
   profile: Profile | null;
   onSignOutRequest: () => void;
   variant?: 'rail' | 'bottom' | 'both';
@@ -27,6 +32,9 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
   onSelectTab,
   totalUnread,
   groupsUnread = 0,
+  notificationsUnread = 0,
+  onOpenNotifications,
+  showModerationTab = false,
   profile,
   onSignOutRequest,
   variant = 'both',
@@ -43,6 +51,9 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
     { id: 'buzz', label: 'Buzz & Status', mobileLabel: 'Buzz', icon: Zap },
     { id: 'calls', label: 'Calls', mobileLabel: 'Calls', icon: Phone },
     { id: 'search', label: 'Search', mobileLabel: 'Search', icon: Search },
+    ...(showModerationTab
+      ? [{ id: 'moderation' as RailTab, label: 'Moderation Dashboard', mobileLabel: 'Mod', icon: Shield }]
+      : []),
     { id: 'profile', label: 'Profile & Settings', mobileLabel: 'Profile', icon: UserCircle2 },
   ];
 
@@ -96,6 +107,22 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
         </div>
 
         <div className="flex flex-col items-center gap-3">
+          {onOpenNotifications && (
+            <button
+              type="button"
+              onClick={onOpenNotifications}
+              title="Notifications"
+              aria-label="Open notifications"
+              className="relative flex h-10 w-10 items-center justify-center rounded-lg text-[var(--cf-rail-ink)]/75 hover:bg-[var(--cf-rail-hover)] hover:text-[var(--cf-rail-ink)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-rail-ink)]"
+            >
+              <Bell className="h-4 w-4" />
+              {notificationsUnread > 0 && (
+                <span className="tabular-nums absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#E9E2D0] px-1 text-[10px] font-semibold text-[#282B25]">
+                  {notificationsUnread > 99 ? '99+' : notificationsUnread}
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onSelectTab('profile')}

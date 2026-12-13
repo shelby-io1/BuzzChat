@@ -26,8 +26,10 @@ import {
   Send,
   Share2,
   Shield,
+  ShieldAlert,
   Shuffle,
   Sun,
+  Trash2,
   UserPlus,
   Volume2,
 } from 'lucide-react';
@@ -35,9 +37,12 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useToast } from '../../contexts/ToastContext';
 import { authService } from '../../services/authService';
+import { sessionService } from '../../services/sessionService';
 import { Avatar } from '../ui/Avatar';
 import { BuzzChatMark } from '../ui/BuzzChatLogo';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { CustomThemeEditor } from './CustomThemeEditor';
+import { SecuritySettingsPanel } from './SecuritySettingsPanel';
 import {
   ANONYMOUS_COLORS,
   ANONYMOUS_EMOJIS,
@@ -45,10 +50,17 @@ import {
   generateSecretStatusName,
   parseAnonymousAvatar,
 } from '../../utils/anonymousHelpers';
-import type { CustomThemeConfig, ThemePreference, UserBlock } from '../../types/chat';
+import type {
+  CustomThemeConfig,
+  PrivacyScope,
+  StatusAudience,
+  ThemePreference,
+  UserBlock,
+} from '../../types/chat';
 
 type SettingsSection =
   | 'account'
+  | 'security'
   | 'privacy'
   | 'chats'
   | 'appearance'
@@ -171,16 +183,29 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
   const [activeSection, setActiveSection] = useState<SettingsSection | null>(null);
 
   // Account state
+  const [currentPasswordForPw, setCurrentPasswordForPw] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [updatingPassword, setUpdatingPassword] = useState(false);
+  const [newEmailDraft, setNewEmailDraft] = useState('');
+  const [currentPasswordForEmail, setCurrentPasswordForEmail] = useState('');
+  const [updatingEmail, setUpdatingEmail] = useState(false);
+  const [exportingData, setExportingData] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [confirmDeleteAccountOpen, setConfirmDeleteAccountOpen] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [copiedAccountHandle, setCopiedAccountHandle] = useState(false);
 
   // Privacy section unified draft state (applied when Save Privacy Settings is pressed)
   const [privacyDraft, setPrivacyDraft] = useState(() => ({
     is_private_account: settings?.is_private_account ?? false,
     show_online_status: settings?.show_online_status ?? true,
+    show_last_seen: settings?.show_last_seen ?? true,
     show_read_receipts: settings?.show_read_receipts ?? true,
+    show_typing_indicators: settings?.show_typing_indicators ?? true,
+    who_can_message: (settings?.who_can_message ?? 'everyone') as PrivacyScope,
+    who_can_add_to_groups: (settings?.who_can_add_to_groups ?? 'everyone') as PrivacyScope,
+    status_audience: (settings?.status_audience ?? 'public') as StatusAudience,
     allow_anonymous_status_views: settings?.allow_anonymous_status_views ?? true,
     anonymous_status_viewing: settings?.anonymous_status_viewing ?? false,
     allow_search_by_name: settings?.allow_search_by_name ?? false,
@@ -245,7 +270,12 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
     setPrivacyDraft({
       is_private_account: settings?.is_private_account ?? false,
       show_online_status: settings?.show_online_status ?? true,
+      show_last_seen: settings?.show_last_seen ?? true,
       show_read_receipts: settings?.show_read_receipts ?? true,
+      show_typing_indicators: settings?.show_typing_indicators ?? true,
+      who_can_message: (settings?.who_can_message ?? 'everyone') as PrivacyScope,
+      who_can_add_to_groups: (settings?.who_can_add_to_groups ?? 'everyone') as PrivacyScope,
+      status_audience: (settings?.status_audience ?? 'public') as StatusAudience,
       allow_anonymous_status_views: settings?.allow_anonymous_status_views ?? true,
       anonymous_status_viewing: settings?.anonymous_status_viewing ?? false,
       allow_search_by_name: settings?.allow_search_by_name ?? false,
@@ -292,7 +322,12 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
     return (
       privacyDraft.is_private_account !== (settings?.is_private_account ?? false) ||
       privacyDraft.show_online_status !== (settings?.show_online_status ?? true) ||
+      privacyDraft.show_last_seen !== (settings?.show_last_seen ?? true) ||
       privacyDraft.show_read_receipts !== (settings?.show_read_receipts ?? true) ||
+      privacyDraft.show_typing_indicators !== (settings?.show_typing_indicators ?? true) ||
+      privacyDraft.who_can_message !== (settings?.who_can_message ?? 'everyone') ||
+      privacyDraft.who_can_add_to_groups !== (settings?.who_can_add_to_groups ?? 'everyone') ||
+      privacyDraft.status_audience !== (settings?.status_audience ?? 'public') ||
       privacyDraft.allow_anonymous_status_views !==
         (settings?.allow_anonymous_status_views ?? true) ||
       privacyDraft.anonymous_status_viewing !==
@@ -379,8 +414,23 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
     if (privacyDraft.show_online_status !== (settings?.show_online_status ?? true)) {
       patch.show_online_status = privacyDraft.show_online_status;
     }
+    if (privacyDraft.show_last_seen !== (settings?.show_last_seen ?? true)) {
+      patch.show_last_seen = privacyDraft.show_last_seen;
+    }
     if (privacyDraft.show_read_receipts !== (settings?.show_read_receipts ?? true)) {
       patch.show_read_receipts = privacyDraft.show_read_receipts;
+    }
+    if (privacyDraft.show_typing_indicators !== (settings?.show_typing_indicators ?? true)) {
+      patch.show_typing_indicators = privacyDraft.show_typing_indicators;
+    }
+    if (privacyDraft.who_can_message !== (settings?.who_can_message ?? 'everyone')) {
+      patch.who_can_message = privacyDraft.who_can_message;
+    }
+    if (privacyDraft.who_can_add_to_groups !== (settings?.who_can_add_to_groups ?? 'everyone')) {
+      patch.who_can_add_to_groups = privacyDraft.who_can_add_to_groups;
+    }
+    if (privacyDraft.status_audience !== (settings?.status_audience ?? 'public')) {
+      patch.status_audience = privacyDraft.status_audience;
     }
     if (
       privacyDraft.allow_anonymous_status_views !==
@@ -429,6 +479,10 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
       });
 
       showToast('Privacy settings saved and updated.', 'success');
+      void sessionService.logSecurityEvent(
+        'privacy_settings_updated',
+        'Updated account privacy settings'
+      );
     } catch (err: unknown) {
       const msg =
         err instanceof Error
@@ -446,7 +500,19 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
   };
 
   const handleToggle = async (
-    key: 'desktop_notifications' | 'sound_enabled' | 'enter_to_send',
+    key:
+      | 'desktop_notifications'
+      | 'sound_enabled'
+      | 'enter_to_send'
+      | 'notify_direct_messages'
+      | 'notify_group_messages'
+      | 'notify_community_updates'
+      | 'notify_mentions'
+      | 'notify_reactions'
+      | 'notify_status_updates'
+      | 'notify_events'
+      | 'show_message_previews'
+      | 'dnd_enabled',
     value: boolean
   ) => {
     if (key === 'desktop_notifications' && value && 'Notification' in window) {
@@ -471,6 +537,10 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!currentPasswordForPw) {
+      showToast('Enter your current password to verify your identity.', 'error');
+      return;
+    }
     if (newPassword.length < 8) {
       showToast('Password must be at least 8 characters.', 'error');
       return;
@@ -479,9 +549,22 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
       showToast('Passwords do not match.', 'error');
       return;
     }
+    if (!user?.email) {
+      showToast('Unable to verify account email.', 'error');
+      return;
+    }
     setUpdatingPassword(true);
     try {
-      await authService.updatePassword(newPassword);
+      await authService.changePasswordWithReauth(
+        user.email,
+        currentPasswordForPw,
+        newPassword
+      );
+      void sessionService.logSecurityEvent(
+        'password_changed',
+        'Changed account password (re-authenticated)'
+      );
+      setCurrentPasswordForPw('');
       setNewPassword('');
       setConfirmPassword('');
       showToast('Password updated.', 'success');
@@ -495,32 +578,87 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
     }
   };
 
-  const handleExportAccount = () => {
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      app: 'BuzzChat',
-      account: {
-        id: user?.id ?? null,
-        email: user?.email ?? null,
-        username: profile?.username ?? null,
-        full_name: profile?.full_name ?? null,
-        bio: profile?.bio ?? '',
-        created_at: profile?.created_at ?? user?.created_at ?? null,
-      },
-      settings: settings ?? null,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `buzzchat-account-${profile?.username || 'export'}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    showToast('Account summary downloaded.', 'success');
+  const handleEmailChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user?.email) return;
+    if (!currentPasswordForEmail || !newEmailDraft.trim()) {
+      showToast('Enter both your new email and current password.', 'error');
+      return;
+    }
+    setUpdatingEmail(true);
+    try {
+      await authService.changeEmailWithReauth(
+        user.email,
+        currentPasswordForEmail,
+        newEmailDraft
+      );
+      void sessionService.logSecurityEvent(
+        'email_change_requested',
+        'Requested account email address change'
+      );
+      setNewEmailDraft('');
+      setCurrentPasswordForEmail('');
+      showToast('Verification link sent to your new email address.', 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to update email address.',
+        'error'
+      );
+    } finally {
+      setUpdatingEmail(false);
+    }
+  };
+
+  const handleExportAccount = async () => {
+    if (!user || exportingData) return;
+    setExportingData(true);
+    try {
+      const payload = await authService.exportFullAccountData(user.id, user.email);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `buzzchat-account-${profile?.username || 'export'}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      showToast('Personal data export downloaded.', 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to export account data.',
+        'error'
+      );
+    } finally {
+      setExportingData(false);
+    }
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (!deletePassword) {
+      showToast('Enter your current password to confirm account deletion.', 'error');
+      return;
+    }
+    setDeletingAccount(true);
+    try {
+      await sessionService.logSecurityEvent(
+        'account_deletion_requested',
+        'Confirmed permanent account deletion'
+      );
+      await authService.deleteAccount(deletePassword);
+      showToast('Your BuzzChat account has been permanently deleted.', 'info');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to delete account.',
+        'error'
+      );
+    } finally {
+      setDeletingAccount(false);
+      setConfirmDeleteAccountOpen(false);
+      setDeletePassword('');
+    }
   };
 
   const handleFontSizeChange = (size: ChatFontSize) => {
@@ -647,8 +785,14 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
     {
       id: 'account',
       title: 'Account',
-      subtitle: 'Security, password, and account info',
+      subtitle: 'Email, password, data export & deletion',
       icon: Shield,
+    },
+    {
+      id: 'security',
+      title: 'Security & Sessions',
+      subtitle: 'Active devices, login activity & appeals',
+      icon: ShieldAlert,
     },
     {
       id: 'privacy',
@@ -840,11 +984,78 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
 
               <section className="p-4 space-y-3">
                 <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                  <Mail className="h-3.5 w-3.5" />
+                  <span>Change Email Address</span>
+                </div>
+
+                <form onSubmit={handleEmailChange} className="space-y-2.5">
+                  <div>
+                    <label
+                      htmlFor="settings-new-email"
+                      className="block text-xs font-medium text-[var(--cf-ink)]"
+                    >
+                      New email address
+                    </label>
+                    <input
+                      id="settings-new-email"
+                      type="email"
+                      value={newEmailDraft}
+                      onChange={(e) => setNewEmailDraft(e.target.value)}
+                      placeholder="newname@example.com"
+                      className="mt-1 w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="settings-email-current-password"
+                      className="block text-xs font-medium text-[var(--cf-ink)]"
+                    >
+                      Current password (required)
+                    </label>
+                    <input
+                      id="settings-email-current-password"
+                      type="password"
+                      value={currentPasswordForEmail}
+                      onChange={(e) => setCurrentPasswordForEmail(e.target.value)}
+                      placeholder="Confirm your current password"
+                      className="mt-1 w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={updatingEmail || !newEmailDraft || !currentPasswordForEmail}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs font-semibold text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] disabled:opacity-50"
+                  >
+                    <Mail className="h-3.5 w-3.5 text-[var(--cf-accent)]" />
+                    <span>{updatingEmail ? 'Sending verification...' : 'Change Email'}</span>
+                  </button>
+                </form>
+              </section>
+
+              <section className="p-4 space-y-3">
+                <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
                   <Lock className="h-3.5 w-3.5" />
                   <span>Change Password</span>
                 </div>
 
                 <form onSubmit={handlePasswordChange} className="space-y-2.5">
+                  <div>
+                    <label
+                      htmlFor="settings-current-password"
+                      className="block text-xs font-medium text-[var(--cf-ink)]"
+                    >
+                      Current password
+                    </label>
+                    <input
+                      id="settings-current-password"
+                      type="password"
+                      value={currentPasswordForPw}
+                      onChange={(e) => setCurrentPasswordForPw(e.target.value)}
+                      placeholder="Enter current password"
+                      className="mt-1 w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none"
+                    />
+                  </div>
+
                   <div>
                     <label
                       htmlFor="settings-new-password"
@@ -881,7 +1092,12 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
 
                   <button
                     type="submit"
-                    disabled={updatingPassword || !newPassword || !confirmPassword}
+                    disabled={
+                      updatingPassword ||
+                      !currentPasswordForPw ||
+                      !newPassword ||
+                      !confirmPassword
+                    }
                     className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--cf-accent)] px-3 py-2 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] transition-colors disabled:opacity-50"
                   >
                     <Lock className="h-3.5 w-3.5" />
@@ -892,21 +1108,54 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
 
               <section className="p-4 space-y-2.5">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
-                  Account Data
+                  Export Personal Data
                 </p>
                 <p className="text-xs leading-relaxed text-[var(--cf-muted)]">
-                  Download a portable JSON copy of your BuzzChat profile details and saved preferences.
+                  Download a portable JSON archive of your profile, settings, contacts, blocked users, sent messages, Buzz posts, statuses, and security activity.
                 </p>
                 <button
                   type="button"
-                  onClick={handleExportAccount}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+                  disabled={exportingData}
+                  onClick={() => void handleExportAccount()}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5 text-[var(--cf-accent)]" />
-                  <span>Download Account Summary</span>
+                  <span>{exportingData ? 'Exporting...' : 'Download Personal Data Archive'}</span>
+                </button>
+              </section>
+
+              <section className="p-4 space-y-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-danger)]">
+                  Delete Account
+                </p>
+                <p className="text-xs leading-relaxed text-[var(--cf-muted)]">
+                  Permanently deletes your BuzzChat login, profile, settings, contacts, and statuses. Shared group conversations, communities, and moderation audit records remain preserved safely without your account ownership.
+                </p>
+                <input
+                  type="password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  placeholder="Enter current password to enable deletion"
+                  className="w-full rounded-lg border border-[var(--cf-danger)]/40 bg-[var(--cf-canvas)] px-3 py-2 text-xs text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={deletingAccount || !deletePassword}
+                  onClick={() => setConfirmDeleteAccountOpen(true)}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--cf-danger)]/50 bg-[var(--cf-danger-bg)] px-3 py-2 text-xs font-semibold text-[var(--cf-danger)] hover:opacity-90 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{deletingAccount ? 'Deleting account...' : 'Delete My Account'}</span>
                 </button>
               </section>
             </>
+          )}
+
+          {/* 1B. SECURITY & SESSIONS */}
+          {activeSection === 'security' && user && (
+            <div className="p-4">
+              <SecuritySettingsPanel currentUserId={user.id} />
+            </div>
           )}
 
           {/* 2. PRIVACY */}
@@ -988,11 +1237,78 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                   onChange={(v) => updatePrivacyField('show_online_status', v)}
                 />
                 <ToggleRow
+                  label="Share last seen"
+                  description="Display your last active timestamp in profiles and directory search"
+                  checked={privacyDraft.show_last_seen}
+                  onChange={(v) => updatePrivacyField('show_last_seen', v)}
+                />
+                <ToggleRow
                   label="Send read receipts"
                   description="Show double blue ticks when you read incoming messages"
                   checked={privacyDraft.show_read_receipts}
                   onChange={(v) => updatePrivacyField('show_read_receipts', v)}
                 />
+                <ToggleRow
+                  label="Show typing indicators"
+                  description="Broadcast when you are typing in active conversations"
+                  checked={privacyDraft.show_typing_indicators}
+                  onChange={(v) => updatePrivacyField('show_typing_indicators', v)}
+                />
+
+                <div className="grid grid-cols-1 gap-2.5 pt-2 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--cf-ink)]">
+                      Who can message me
+                    </label>
+                    <select
+                      value={privacyDraft.who_can_message}
+                      onChange={(e) =>
+                        updatePrivacyField('who_can_message', e.target.value as PrivacyScope)
+                      }
+                      className="mt-1 w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs text-[var(--cf-ink)]"
+                    >
+                      <option value="everyone">Everyone</option>
+                      <option value="contacts">Contacts only</option>
+                      <option value="nobody">Nobody</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[var(--cf-ink)]">
+                      Who can add me to groups
+                    </label>
+                    <select
+                      value={privacyDraft.who_can_add_to_groups}
+                      onChange={(e) =>
+                        updatePrivacyField(
+                          'who_can_add_to_groups',
+                          e.target.value as PrivacyScope
+                        )
+                      }
+                      className="mt-1 w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs text-[var(--cf-ink)]"
+                    >
+                      <option value="everyone">Everyone</option>
+                      <option value="contacts">Contacts only</option>
+                      <option value="nobody">Nobody</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="pt-1">
+                  <label className="block text-xs font-medium text-[var(--cf-ink)]">
+                    Who can see my 24h status updates
+                  </label>
+                  <select
+                    value={privacyDraft.status_audience}
+                    onChange={(e) =>
+                      updatePrivacyField('status_audience', e.target.value as StatusAudience)
+                    }
+                    className="mt-1 w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs text-[var(--cf-ink)]"
+                  >
+                    <option value="public">Everyone (Public)</option>
+                    <option value="contacts">Contacts &amp; direct connections only</option>
+                    <option value="excluded">Public except excluded contacts</option>
+                  </select>
+                </div>
               </section>
 
               <section className="p-4 space-y-3.5">
@@ -1529,6 +1845,102 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                   checked={settings?.sound_enabled ?? true}
                   onChange={(v) => handleToggle('sound_enabled', v)}
                 />
+                <ToggleRow
+                  label="Show message previews"
+                  description="Display message text inside desktop notifications and inbox alerts"
+                  checked={settings?.show_message_previews ?? true}
+                  onChange={(v) => handleToggle('show_message_previews', v)}
+                />
+              </section>
+
+              <section className="p-4 space-y-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                  Notification Categories
+                </p>
+                <ToggleRow
+                  label="Direct messages"
+                  description="Alerts for 1-to-1 conversations"
+                  checked={settings?.notify_direct_messages ?? true}
+                  onChange={(v) => handleToggle('notify_direct_messages', v)}
+                />
+                <ToggleRow
+                  label="Group messages"
+                  description="Alerts for group chats"
+                  checked={settings?.notify_group_messages ?? true}
+                  onChange={(v) => handleToggle('notify_group_messages', v)}
+                />
+                <ToggleRow
+                  label="Community updates"
+                  description="Channel announcements and community invites"
+                  checked={settings?.notify_community_updates ?? true}
+                  onChange={(v) => handleToggle('notify_community_updates', v)}
+                />
+                <ToggleRow
+                  label="Mentions & replies"
+                  description="Alerts when someone @mentions you or replies to your message"
+                  checked={settings?.notify_mentions ?? true}
+                  onChange={(v) => handleToggle('notify_mentions', v)}
+                />
+                <ToggleRow
+                  label="Reactions"
+                  description="Alerts when someone reacts to your messages"
+                  checked={settings?.notify_reactions ?? true}
+                  onChange={(v) => handleToggle('notify_reactions', v)}
+                />
+                <ToggleRow
+                  label="Status interactions"
+                  description="Alerts related to 24h status updates"
+                  checked={settings?.notify_status_updates ?? true}
+                  onChange={(v) => handleToggle('notify_status_updates', v)}
+                />
+                <ToggleRow
+                  label="Event invitations"
+                  description="Alerts for shared chat events"
+                  checked={settings?.notify_events ?? true}
+                  onChange={(v) => handleToggle('notify_events', v)}
+                />
+              </section>
+
+              <section className="p-4 space-y-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                  Do Not Disturb Schedule
+                </p>
+                <ToggleRow
+                  label="Enable Do Not Disturb"
+                  description="Silence chimes and desktop alerts during your quiet hours"
+                  checked={settings?.dnd_enabled ?? false}
+                  onChange={(v) => handleToggle('dnd_enabled', v)}
+                />
+                {settings?.dnd_enabled && (
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    <div>
+                      <label className="block text-[11px] text-[var(--cf-muted)]">
+                        Start time
+                      </label>
+                      <input
+                        type="time"
+                        value={settings.dnd_start_time || '22:00'}
+                        onChange={(e) =>
+                          void updateUserSettings({ dnd_start_time: e.target.value })
+                        }
+                        className="mt-1 w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--cf-muted)]">
+                        End time
+                      </label>
+                      <input
+                        type="time"
+                        value={settings.dnd_end_time || '07:00'}
+                        onChange={(e) =>
+                          void updateUserSettings({ dnd_end_time: e.target.value })
+                        }
+                        className="mt-1 w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
               </section>
 
               <section className="p-4 space-y-3">
@@ -1835,6 +2247,16 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmDeleteAccountOpen}
+        title="Permanently delete your account?"
+        description="This action cannot be undone. Your login, profile, settings, contacts, and 24h statuses will be permanently deleted. Shared groups, communities, and moderation audit records will be preserved safely."
+        confirmLabel={deletingAccount ? 'Deleting...' : 'Delete Permanently'}
+        destructive
+        onCancel={() => setConfirmDeleteAccountOpen(false)}
+        onConfirm={() => void handleConfirmDeleteAccount()}
+      />
     </div>
   );
 };

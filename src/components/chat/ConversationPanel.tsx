@@ -87,6 +87,9 @@ interface ConversationPanelProps {
   inCall: boolean;
   isBlockedByMe?: boolean;
   onUnblockUser?: () => void;
+  onRetryFailedMessage?: (message: Message) => void;
+  onDismissFailedMessage?: (messageId: string) => void;
+  onReportMessage?: (message: Message) => void;
 }
 
 export const ConversationPanel: React.FC<ConversationPanelProps> = ({
@@ -129,6 +132,9 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   inCall,
   isBlockedByMe = false,
   onUnblockUser,
+  onRetryFailedMessage,
+  onDismissFailedMessage,
+  onReportMessage,
 }) => {
   const { preference, customTheme } = useTheme();
   const [replyingTo, setReplyingTo] = useState<Message | null>(null);
@@ -876,6 +882,9 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
                       ? onStartCall
                       : undefined
                   }
+                  onRetryFailed={onRetryFailedMessage}
+                  onDismissFailed={onDismissFailedMessage}
+                  onReportMessage={onReportMessage}
                 />
               </React.Fragment>
             );

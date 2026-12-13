@@ -5,12 +5,14 @@ import {
   CheckCheck,
   Download,
   FileText,
+  Flag,
   Forward,
   Pencil,
   Phone,
   PhoneOff,
   Pin,
   Reply,
+  RotateCcw,
   SmilePlus,
   Trash2,
   Video,
@@ -225,6 +227,9 @@ interface MessageBubbleProps {
   onOpenAttachment: (attachment: Attachment, message: Message) => void;
   onJumpToMessage: (messageId: string) => void;
   onCallBack?: (callType: 'audio' | 'video') => void;
+  onRetryFailed?: (message: Message) => void;
+  onDismissFailed?: (messageId: string) => void;
+  onReportMessage?: (message: Message) => void;
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = ({
@@ -250,6 +255,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onOpenAttachment,
   onJumpToMessage,
   onCallBack,
+  onRetryFailed,
+  onDismissFailed,
+  onReportMessage,
 }) => {
   const [editing, setEditing] = useState(false);
   const [editDraft, setEditDraft] = useState(message.content);
@@ -803,7 +811,31 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             <span>{formatMessageTime(message.created_at)}</span>
             {receiptState === 'sending' && <span className="opacity-70">Sending</span>}
             {receiptState === 'failed' && (
-              <span className="text-[#D9766C] font-medium">Failed</span>
+              <span className="inline-flex items-center gap-1.5 text-[#D9766C] font-medium">
+                <span title={message.optimistic_error || 'Failed to send'}>Failed</span>
+                {onRetryFailed && (
+                  <button
+                    type="button"
+                    onClick={() => onRetryFailed(message)}
+                    className="inline-flex items-center gap-0.5 rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-white/25"
+                    title="Retry sending message"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    <span>Retry</span>
+                  </button>
+                )}
+                {onDismissFailed && (
+                  <button
+                    type="button"
+                    onClick={() => onDismissFailed(message.id)}
+                    className="rounded p-0.5 text-white/75 hover:bg-white/15 hover:text-white"
+                    title="Dismiss failed message"
+                    aria-label="Dismiss failed message"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </span>
             )}
             {receiptState === 'sent' && (
               <span title="Sent (not delivered yet)" className="inline-flex">
@@ -893,6 +925,17 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   </button>
                 )}
               </>
+            )}
+            {!isOwn && !isDeleted && !callLog && onReportMessage && (
+              <button
+                type="button"
+                onClick={() => onReportMessage(message)}
+                aria-label="Report message"
+                title="Report message"
+                className="rounded-md p-1.5 text-[var(--cf-muted)] hover:bg-[var(--cf-danger-bg)] hover:text-[var(--cf-danger)]"
+              >
+                <Flag className="h-3.5 w-3.5" />
+              </button>
             )}
             <button
               type="button"

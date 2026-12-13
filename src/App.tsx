@@ -8,6 +8,7 @@ import { SupabaseSetupView } from './components/auth/SupabaseSetupView';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 
 export default function App() {
@@ -23,6 +24,7 @@ export default function App() {
                 <Routes>
                   <Route path="/login" element={<LoginPage />} />
                   <Route path="/register" element={<RegisterPage />} />
+                  <Route path="/reset-password" element={<ResetPasswordPage />} />
 
                   <Route
                     path="/app"
@@ -115,6 +117,14 @@ export default function App() {
                           initialTab="profile"
                           initialProfileSection="settings"
                         />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/app/moderation"
+                    element={
+                      <ProtectedRoute>
+                        <WorkspacePage initialTab="moderation" />
                       </ProtectedRoute>
                     }
                   />

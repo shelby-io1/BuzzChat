@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
+  Flag,
   Lock,
   Send,
   ShieldAlert,
@@ -11,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { Avatar } from '../ui/Avatar';
+import { ReportModal } from './ReportModal';
 import { formatConversationDate, isSafeUrl } from '../../utils/formatters';
 import { parseAnonymousAvatar } from '../../utils/anonymousHelpers';
 import type { RecordStatusViewResult } from '../../services/statusService';
@@ -59,6 +61,7 @@ export const StatusViewerModal: React.FC<StatusViewerModalProps> = ({
   const [pendingRevealReply, setPendingRevealReply] = useState(false);
   const [sendingReply, setSendingReply] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [disablingAnonymous, setDisablingAnonymous] = useState(false);
   const [blockedByOwnerIds, setBlockedByOwnerIds] = useState<Set<string>>(() => new Set());
 
@@ -126,7 +129,8 @@ export const StatusViewerModal: React.FC<StatusViewerModalProps> = ({
       showViewers ||
       replyText.length > 0 ||
       isBlockedAnonymous ||
-      pendingRevealReply
+      pendingRevealReply ||
+      reportOpen
     ) {
       return;
     }
@@ -156,6 +160,7 @@ export const StatusViewerModal: React.FC<StatusViewerModalProps> = ({
     replyText,
     isBlockedAnonymous,
     pendingRevealReply,
+    reportOpen,
     onClose,
   ]);
 
@@ -291,6 +296,17 @@ export const StatusViewerModal: React.FC<StatusViewerModalProps> = ({
             </div>
 
             <div className="flex items-center gap-1">
+              {!isOwn && (
+                <button
+                  type="button"
+                  onClick={() => setReportOpen(true)}
+                  aria-label="Report status"
+                  title="Report status"
+                  className="rounded-lg p-2 text-[#E9E2D0]/85 hover:bg-white/15 hover:text-[#E06C65] transition-colors"
+                >
+                  <Flag className="h-4 w-4" />
+                </button>
+              )}
               {isOwn && (
                 <button
                   type="button"
@@ -590,6 +606,14 @@ export const StatusViewerModal: React.FC<StatusViewerModalProps> = ({
           </div>
         )}
       </div>
+
+      <ReportModal
+        open={reportOpen}
+        targetType="status"
+        targetId={current.id}
+        targetLabel={`${author.full_name}'s status`}
+        onClose={() => setReportOpen(false)}
+      />
     </div>
   );
 };

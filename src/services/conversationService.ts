@@ -209,6 +209,7 @@ export const conversationService = {
         | 'is_pinned'
         | 'is_archived'
         | 'is_muted'
+        | 'muted_until'
         | 'is_favorite'
         | 'is_locked'
         | 'cleared_at'

@@ -5,6 +5,7 @@ import {
   Download,
   EyeOff,
   FileText,
+  Flag,
   Lock,
   LogOut,
   Megaphone,
@@ -24,6 +25,7 @@ import { storageService } from '../../services/storageService';
 import { Avatar } from '../ui/Avatar';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { AnonymousAliasModal } from '../modals/AnonymousAliasModal';
+import { ReportModal } from '../modals/ReportModal';
 import { formatConversationDate, formatFileSize, formatLastSeen, isSafeUrl } from '../../utils/formatters';
 import { getAnonymousMemberDisplay } from '../../utils/anonymousHelpers';
 import { getConversationDisplay } from '../../utils/conversationHelpers';
@@ -78,6 +80,10 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
   const [confirmLeaveGroup, setConfirmLeaveGroup] = useState(false);
   const [confirmDeleteGroup, setConfirmDeleteGroup] = useState(false);
   const [aliasModalOpen, setAliasModalOpen] = useState(false);
+  const [reportAccountTarget, setReportAccountTarget] = useState<{
+    id: string;
+    label: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -247,7 +253,32 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
               </p>
             </div>
           )}
+
+          {inspectedProfile.id !== currentUserId && (
+            <button
+              type="button"
+              onClick={() =>
+                setReportAccountTarget({
+                  id: inspectedProfile.id,
+                  label: `${inspectedProfile.full_name} (@${inspectedProfile.username})`,
+                })
+              }
+              className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--cf-danger)]/40 bg-[var(--cf-danger-bg)] px-3 py-2 text-xs font-medium text-[var(--cf-danger)] hover:opacity-90"
+            >
+              <Flag className="h-3.5 w-3.5" />
+              <span>Report Account</span>
+            </button>
+          )}
         </div>
+        {reportAccountTarget && (
+          <ReportModal
+            open
+            targetType="account"
+            targetId={reportAccountTarget.id}
+            targetLabel={reportAccountTarget.label}
+            onClose={() => setReportAccountTarget(null)}
+          />
+        )}
       </aside>
     );
   }
@@ -526,6 +557,21 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
                   <p className="mt-2.5 text-xs leading-relaxed text-[var(--cf-muted)]">
                     {display.otherProfile?.bio || 'No status bio set.'}
                   </p>
+                )}
+                {display.otherProfile && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setReportAccountTarget({
+                        id: display.otherProfile!.id,
+                        label: `${display.otherProfile!.full_name} (@${display.otherProfile!.username})`,
+                      })
+                    }
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[var(--cf-danger)]/35 bg-[var(--cf-danger-bg)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--cf-danger)] hover:opacity-90"
+                  >
+                    <Flag className="h-3 w-3" />
+                    <span>Report Account</span>
+                  </button>
                 )}
               </>
             )}
@@ -986,6 +1032,16 @@ export const InfoDrawer: React.FC<InfoDrawerProps> = ({
         onConfirm={handleDeleteGroup}
         onCancel={() => setConfirmDeleteGroup(false)}
       />
+
+      {reportAccountTarget && (
+        <ReportModal
+          open
+          targetType="account"
+          targetId={reportAccountTarget.id}
+          targetLabel={reportAccountTarget.label}
+          onClose={() => setReportAccountTarget(null)}
+        />
+      )}
     </aside>
   );
 };
