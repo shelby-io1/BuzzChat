@@ -147,6 +147,11 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   const [activePinnedIndex, setActivePinnedIndex] = useState(0);
   const [editAliasOpen, setEditAliasOpen] = useState(false);
 
+  const display = useMemo(
+    () => getConversationDisplay(conversation, currentUserId, contactsMap),
+    [conversation, currentUserId, contactsMap]
+  );
+
   const pinnedMessageIds = useMemo(
     () => new Set(pinnedMessages.map((p) => p.message_id)),
     [pinnedMessages]
@@ -196,11 +201,6 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   const scrolledConversationIdRef = useRef<string | null>(null);
   const prevMessageCountRef = useRef(0);
   const userScrolledUpRef = useRef(false);
-
-  const display = useMemo(
-    () => getConversationDisplay(conversation, currentUserId, contactsMap),
-    [conversation, currentUserId, contactsMap]
-  );
 
   const isOnline =
     !display.isGroup &&
