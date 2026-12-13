@@ -19,6 +19,8 @@ export const LoginPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [needsVerification, setNeedsVerification] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [resending, setResending] = useState(false);
 
   if (!authLoading && user) {
@@ -29,6 +31,7 @@ export const LoginPage: React.FC = () => {
     e.preventDefault();
     setError(null);
     setNeedsVerification(false);
+    setOtpCode('');
 
     if (!identifier.trim() || !password) {
       setError('Please enter both your email or username and password.');
@@ -58,14 +61,39 @@ export const LoginPage: React.FC = () => {
     setResending(true);
     try {
       await authService.resendVerificationEmail(identifier);
-      showToast('Confirmation email sent. Check your inbox.', 'success');
+      showToast('Verification code sent. Check your inbox.', 'success');
     } catch (err: unknown) {
       showToast(
-        err instanceof Error ? err.message : 'Could not resend confirmation email.',
+        err instanceof Error ? err.message : 'Could not resend verification code.',
         'error'
       );
     } finally {
       setResending(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!identifier.trim()) return;
+    const cleaned = otpCode.replace(/\D/g, '');
+    if (cleaned.length < 6) {
+      setError('Please enter the verification code from your email.');
+      return;
+    }
+
+    setVerifyingOtp(true);
+    setError(null);
+    try {
+      await authService.verifyEmailOtp(identifier, cleaned);
+      showToast('Email verified! Signed in to BuzzChat.', 'success');
+      navigate('/app', { replace: true });
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error ? err.message : 'Invalid or expired verification code.'
+      );
+      setNeedsVerification(true);
+    } finally {
+      setVerifyingOtp(false);
     }
   };
 
@@ -122,21 +150,44 @@ export const LoginPage: React.FC = () => {
             Enter your email address or username and password to continue.
           </p>
 
-          {error && (
+          {(error || needsVerification) && (
             <div
               role="alert"
               className="mt-5 rounded-lg border border-[var(--cf-danger)]/40 bg-[var(--cf-danger-bg)] px-4 py-3 text-sm text-[var(--cf-danger)]"
             >
-              <p>{error}</p>
+              {error && <p>{error}</p>}
               {needsVerification && (
-                <button
-                  type="button"
-                  disabled={resending}
-                  onClick={handleResendVerification}
-                  className="mt-2 text-xs font-semibold underline hover:opacity-80 disabled:opacity-50"
-                >
-                  {resending ? 'Sending...' : 'Resend confirmation email'}
-                </button>
+                <form onSubmit={handleVerifyOtp} className={error ? 'mt-3 space-y-2.5' : 'space-y-2.5'} noValidate>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={10}
+                      value={otpCode}
+                      onChange={(e) =>
+                        setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 10))
+                      }
+                      placeholder="Enter verification code"
+                      className="min-w-0 flex-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-2 font-mono text-sm tracking-[0.2em] text-[var(--cf-ink)] placeholder:font-sans placeholder:tracking-normal placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--cf-accent)]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={verifyingOtp || otpCode.length < 6}
+                      className="shrink-0 rounded-lg bg-[var(--cf-accent)] px-3.5 py-2 text-xs font-medium text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] transition-colors disabled:opacity-50"
+                    >
+                      {verifyingOtp ? 'Verifying...' : 'Verify'}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={resending}
+                    onClick={handleResendVerification}
+                    className="text-xs font-semibold underline hover:opacity-80 disabled:opacity-50"
+                  >
+                    {resending ? 'Sending...' : 'Resend verification code'}
+                  </button>
+                </form>
               )}
             </div>
           )}

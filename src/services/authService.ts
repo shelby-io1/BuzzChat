@@ -104,16 +104,17 @@ export const authService = {
     if (error) throw error;
   },
 
-  async verifyEmailOtp(email: string, token: string) {
+  async verifyEmailOtp(identifier: string, token: string) {
     const supabase = getSupabaseClient();
+    const resolvedEmail = await this.resolveLoginEmail(identifier);
     const cleanToken = token.trim().replace(/\s+/g, '');
-    if (!cleanToken) {
+    if (cleanToken.length < 6) {
       throw new Error('Please enter the verification code from your email.');
     }
     const { data, error } = await supabase.auth.verifyOtp({
-      email: email.trim().toLowerCase(),
+      email: resolvedEmail,
       token: cleanToken,
-      type: 'email',
+      type: 'signup',
     });
     if (error) throw error;
     return data;

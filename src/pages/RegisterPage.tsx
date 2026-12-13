@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
-import { AtSign, CheckCircle2, Eye, EyeOff, Lock, Mail, Moon, Sun, User } from 'lucide-react';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { AtSign, Eye, EyeOff, KeyRound, Lock, Mail, Moon, Sun, User } from 'lucide-react';
 import { authService } from '../services/authService';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -11,6 +11,7 @@ export const RegisterPage: React.FC = () => {
   const { user, loading: authLoading } = useAuth();
   const { resolvedTheme, toggleTheme } = useTheme();
   const { showToast } = useToast();
+  const navigate = useNavigate();
 
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
@@ -21,6 +22,9 @@ export const RegisterPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [verificationSentTo, setVerificationSentTo] = useState<string | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
   const [resending, setResending] = useState(false);
 
   if (!authLoading && user) {
@@ -69,7 +73,9 @@ export const RegisterPage: React.FC = () => {
         showToast('Account created and signed in.', 'success');
       } else {
         setVerificationSentTo(cleanEmail);
-        showToast('Confirmation link sent to your email.', 'success');
+        setOtpCode('');
+        setOtpError(null);
+        showToast('Verification code sent to your email.', 'success');
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to create account.');
@@ -78,15 +84,41 @@ export const RegisterPage: React.FC = () => {
     }
   };
 
+  const handleVerifyCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verificationSentTo) return;
+    setOtpError(null);
+
+    const cleaned = otpCode.replace(/\D/g, '');
+    if (cleaned.length < 6) {
+      setOtpError('Please enter the verification code from your email.');
+      return;
+    }
+
+    setVerifying(true);
+    try {
+      await authService.verifyEmailOtp(verificationSentTo, cleaned);
+      showToast('Email verified! Welcome to BuzzChat.', 'success');
+      navigate('/app', { replace: true });
+    } catch (err: unknown) {
+      setOtpError(
+        err instanceof Error ? err.message : 'Invalid or expired verification code.'
+      );
+    } finally {
+      setVerifying(false);
+    }
+  };
+
   const handleResend = async () => {
     if (!verificationSentTo) return;
     setResending(true);
+    setOtpError(null);
     try {
       await authService.resendVerificationEmail(verificationSentTo);
-      showToast('Confirmation email resent. Check your inbox.', 'success');
+      showToast('New verification code sent. Check your inbox.', 'success');
     } catch (err: unknown) {
       showToast(
-        err instanceof Error ? err.message : 'Failed to resend confirmation email.',
+        err instanceof Error ? err.message : 'Failed to resend verification code.',
         'error'
       );
     } finally {
@@ -138,44 +170,81 @@ export const RegisterPage: React.FC = () => {
         <div className="mx-auto my-auto w-full max-w-md py-6">
           {verificationSentTo ? (
             <div className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-8">
-              <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--cf-accent)] text-[#F5F0E5]">
-                <CheckCircle2 className="h-5 w-5" />
+              <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]">
+                <KeyRound className="h-5 w-5" />
               </div>
               <h2 className="mt-4 font-serif-editorial text-2xl font-semibold">
-                Check your inbox
+                Enter verification code
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-[var(--cf-muted)]">
-                We sent a confirmation link to{' '}
+                We sent a verification code to{' '}
                 <span className="font-medium text-[var(--cf-ink)]">
                   {verificationSentTo}
                 </span>
-                . Click <strong className="font-medium text-[var(--cf-ink)]">Confirm email address</strong> in that email to activate your BuzzChat account.
+                . Enter the code from your email below to activate your BuzzChat account.
               </p>
 
-              <div className="mt-6 flex flex-wrap items-center gap-3">
-                <Link
-                  to="/login"
-                  className="whitespace-nowrap shrink-0 rounded-lg bg-[var(--cf-accent)] px-4 py-2 text-sm font-medium text-[#F5F0E5] hover:bg-[var(--cf-accent-hover)] transition-colors"
+              {otpError && (
+                <div
+                  role="alert"
+                  className="mt-4 rounded-lg border border-[var(--cf-danger)]/40 bg-[var(--cf-danger-bg)] px-4 py-3 text-sm text-[var(--cf-danger)]"
                 >
-                  Go to Sign In
-                </Link>
+                  {otpError}
+                </div>
+              )}
+
+              <form onSubmit={handleVerifyCode} className="mt-5 space-y-4" noValidate>
+                <div>
+                  <label
+                    htmlFor="reg-otp-code"
+                    className="block text-xs font-medium text-[var(--cf-ink)]"
+                  >
+                    Verification code
+                  </label>
+                  <input
+                    id="reg-otp-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    maxLength={10}
+                    value={otpCode}
+                    onChange={(e) =>
+                      setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 10))
+                    }
+                    placeholder="Enter code"
+                    className="mt-1.5 w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-4 py-3 text-center font-mono text-xl font-semibold tracking-[0.3em] text-[var(--cf-ink)] placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--cf-accent)]"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={verifying || otpCode.length < 6}
+                  className="w-full rounded-lg bg-[var(--cf-accent)] px-4 py-2.5 text-sm font-medium text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--cf-accent)] disabled:opacity-60"
+                >
+                  {verifying ? 'Verifying...' : 'Verify & Continue'}
+                </button>
+              </form>
+
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--cf-border)] pt-4">
                 <button
                   type="button"
                   disabled={resending}
                   onClick={handleResend}
-                  className="whitespace-nowrap shrink-0 rounded-lg border border-[var(--cf-border)] px-4 py-2 text-sm font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-canvas)] transition-colors disabled:opacity-50"
+                  className="text-xs font-medium text-[var(--cf-accent)] hover:underline disabled:opacity-50"
                 >
-                  {resending ? 'Sending...' : 'Resend Email'}
+                  {resending ? 'Sending...' : 'Resend verification code'}
                 </button>
-              </div>
-
-              <div className="mt-5 border-t border-[var(--cf-border)] pt-4">
                 <button
                   type="button"
-                  onClick={() => setVerificationSentTo(null)}
+                  onClick={() => {
+                    setVerificationSentTo(null);
+                    setOtpCode('');
+                    setOtpError(null);
+                  }}
                   className="text-xs text-[var(--cf-muted)] hover:text-[var(--cf-ink)]"
                 >
-                  Use a different email address
+                  Use a different email
                 </button>
               </div>
             </div>
