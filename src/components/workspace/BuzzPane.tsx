@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  Bell,
   Camera,
   Check,
   ChevronDown,
@@ -62,6 +63,8 @@ interface BuzzPaneProps {
   ) => Promise<void>;
   onOpenUserSearch: (username: string) => void;
   onStartDirectChat: (targetUserId: string) => Promise<void>;
+  notificationsUnread?: number;
+  onOpenNotifications?: () => void;
 }
 
 const STATUS_BG_COLORS = [
@@ -173,6 +176,8 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
   onShareBuzzToConversation,
   onOpenUserSearch,
   onStartDirectChat,
+  notificationsUnread = 0,
+  onOpenNotifications,
 }) => {
   const { showToast } = useToast();
   const { settings, updateUserSettings } = useAuth();
@@ -894,6 +899,22 @@ export const BuzzPane: React.FC<BuzzPaneProps> = ({
                 onChange={handlePickStatusPhoto}
                 className="hidden"
               />
+            )}
+            {onOpenNotifications && (
+              <button
+                type="button"
+                onClick={onOpenNotifications}
+                title="Notifications"
+                aria-label="Open notifications"
+                className="relative flex md:hidden h-9 w-9 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+              >
+                <Bell className="h-4 w-4" />
+                {notificationsUnread > 0 && (
+                  <span className="tabular-nums absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--cf-accent)] px-1 text-[10px] font-semibold text-[var(--cf-accent-ink)]">
+                    {notificationsUnread > 99 ? '99+' : notificationsUnread}
+                  </span>
+                )}
+              </button>
             )}
             <button
               type="button"

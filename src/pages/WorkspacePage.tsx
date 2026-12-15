@@ -2285,6 +2285,15 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 messageSearchResults={messageSearchResults}
                 searchingMessages={searchingMessages}
                 onSelectConversation={handleSelectConversation}
+                onStartDirectChat={handleStartDirectChat}
+                onInspectProfile={(p) => {
+                  setInspectedProfile(p);
+                  setInfoOpen(true);
+                  if (activeConversationId) navigate('/app');
+                }}
+                onOpenTab={(targetTab) => handleSelectTab(targetTab)}
+                notificationsUnread={unreadNotificationsCount}
+                onOpenNotifications={() => setNotificationsOpen(true)}
                 onOpenInfo={(convId) => {
                   handleSelectConversation(convId);
                   setInfoOpen(true);
@@ -2327,6 +2336,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   navigate(`/app/search?u=${encodeURIComponent(uname)}`);
                 }}
                 onStartDirectChat={handleStartDirectChat}
+                notificationsUnread={unreadNotificationsCount}
+                onOpenNotifications={() => setNotificationsOpen(true)}
               />
             )}
 
@@ -2411,7 +2422,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 onStartDirectChat={handleStartDirectChat}
                 onOpenConversation={handleSelectConversation}
                 onOpenShareHandle={() => setShareHandleOpen(true)}
-                onOpenTab={(targetTab) => handleSelectTab(targetTab)}
                 onInspectProfile={(p) => {
                   setInspectedProfile(p);
                   setInfoOpen(true);
@@ -2431,6 +2441,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               <ProfilePane
                 initialSection={initialProfileSection}
                 onSignOutRequest={() => setConfirmSignOut(true)}
+                notificationsUnread={unreadNotificationsCount}
+                onOpenNotifications={() => setNotificationsOpen(true)}
                 onOpenShareHandle={() => setShareHandleOpen(true)}
                 onOpenArchived={() => {
                   setActiveTab('chats');

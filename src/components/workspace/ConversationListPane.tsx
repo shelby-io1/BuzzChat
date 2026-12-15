@@ -9,8 +9,12 @@ import {
   BellOff,
   ChevronDown,
   ChevronRight,
+  Clock,
   Eraser,
   EyeOff,
+  FileText,
+  Filter,
+  Hash,
   Inbox,
   Info,
   Layers,
@@ -18,18 +22,26 @@ import {
   Lock,
   LogOut,
   Megaphone,
+  MessageSquare,
   MessageSquarePlus,
   MoreVertical,
+  Paperclip,
   Pin,
   PinOff,
   Plus,
+  RotateCcw,
   Search,
+  Send,
   Star,
   Trash2,
   Unlock,
+  User,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
+import { contactService } from '../../services/contactService';
+import { searchService } from '../../services/searchService';
 import { Avatar } from '../ui/Avatar';
 import { EmptyState } from '../ui/EmptyState';
 import { formatConversationDate } from '../../utils/formatters';
@@ -40,11 +52,66 @@ import type {
   Community,
   Contact,
   Conversation,
+  GlobalSearchCategory,
+  GlobalSearchResult,
   GroupKind,
   Message,
+  Profile,
 } from '../../types/chat';
 
 export type ChatListViewMode = 'chats' | 'archived' | 'locked';
+
+const GLOBAL_SEARCH_CATEGORIES: Array<{ id: GlobalSearchCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'people', label: 'People' },
+  { id: 'conversations', label: 'Chats' },
+  { id: 'messages', label: 'Messages' },
+  { id: 'groups', label: 'Groups' },
+  { id: 'communities', label: 'Communities' },
+  { id: 'channels', label: 'Channels' },
+  { id: 'buzz', label: 'Buzz' },
+  { id: 'files', label: 'Files' },
+];
+
+const SEARCH_DATE_OPTIONS: Array<{ id: 'any' | '24h' | '7d' | '30d'; label: string }> = [
+  { id: 'any', label: 'Any time' },
+  { id: '24h', label: 'Last 24 hours' },
+  { id: '7d', label: 'Last 7 days' },
+  { id: '30d', label: 'Last 30 days' },
+];
+
+const SEARCH_FILE_OPTIONS: Array<{
+  id: 'all' | 'image' | 'audio' | 'video' | 'document';
+  label: string;
+}> = [
+  { id: 'all', label: 'All files' },
+  { id: 'image', label: 'Images' },
+  { id: 'audio', label: 'Audio / Voice' },
+  { id: 'video', label: 'Video' },
+  { id: 'document', label: 'Documents' },
+];
+
+const GLOBAL_SEARCH_PAGE_SIZE = 25;
+
+function highlightMatch(text: string, query: string): React.ReactNode {
+  const clean = query.trim().replace(/^@+/, '');
+  if (!clean || !text) return text;
+  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(${escaped})`, 'gi');
+  const parts = text.split(regex);
+  return parts.map((part, idx) =>
+    part.toLowerCase() === clean.toLowerCase() ? (
+      <mark
+        key={idx}
+        className="rounded bg-[var(--cf-accent)]/25 px-0.5 text-[var(--cf-ink)] font-semibold"
+      >
+        {part}
+      </mark>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
+  );
+}
 
 interface ConversationListPaneProps {
   viewMode: ChatListViewMode;
@@ -66,6 +133,11 @@ interface ConversationListPaneProps {
   messageSearchResults: Message[];
   searchingMessages: boolean;
   onSelectConversation: (conversationId: string, jumpToMessageId?: string) => void;
+  onStartDirectChat: (targetUserId: string) => Promise<void>;
+  onInspectProfile: (profile: Profile) => void;
+  onOpenTab?: (tab: 'buzz') => void;
+  notificationsUnread?: number;
+  onOpenNotifications?: () => void;
   onOpenInfo: (conversationId: string) => void;
   onNewChat: () => void;
   onOpenNewSpace: (kind: GroupKind, community?: Community) => void;
@@ -101,6 +173,11 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
   messageSearchResults,
   searchingMessages,
   onSelectConversation,
+  onStartDirectChat,
+  onInspectProfile,
+  onOpenTab,
+  notificationsUnread = 0,
+  onOpenNotifications,
   onOpenInfo,
   onNewChat,
   onOpenNewSpace,
@@ -120,12 +197,38 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [expandedCommunities, setExpandedCommunities] = useState<Set<string>>(new Set());
   const createMenuRef = useRef<HTMLDivElement>(null);
+
+  // Global search & dedicated Search Filters sub-page state
+  const [searchFiltersOpen, setSearchFiltersOpen] = useState(false);
+  const [searchCategory, setSearchCategory] = useState<GlobalSearchCategory>('all');
+  const [searchDateRange, setSearchDateRange] = useState<'any' | '24h' | '7d' | '30d'>('any');
+  const [searchFileType, setSearchFileType] = useState<
+    'all' | 'image' | 'audio' | 'video' | 'document'
+  >('all');
+  const [globalResults, setGlobalResults] = useState<GlobalSearchResult[]>([]);
+  const [peopleResults, setPeopleResults] = useState<Profile[]>([]);
+  const [missingGlobalRpc, setMissingGlobalRpc] = useState(false);
+  const [globalSearching, setGlobalSearching] = useState(false);
+  const [loadingMoreGlobal, setLoadingMoreGlobal] = useState(false);
+  const [hasMoreGlobal, setHasMoreGlobal] = useState(false);
+  const [globalSearchError, setGlobalSearchError] = useState<string | null>(null);
+  const [recentSearches, setRecentSearches] = useState<string[]>(() =>
+    searchService.getRecentSearches()
+  );
+  const [busyPersonId, setBusyPersonId] = useState<string | null>(null);
+
   const [openMenu, setOpenMenu] = useState<{
     id: string;
     top: number;
     left: number;
     maxHeight: number;
   } | null>(null);
+
+  useEffect(() => {
+    if (viewMode !== 'chats') {
+      setSearchFiltersOpen(false);
+    }
+  }, [viewMode]);
 
   // Close "+ New" dropdown on outside click or Escape
   useEffect(() => {
@@ -356,6 +459,387 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
     return chatLists.find((l) => l.id === filterMode.slice(5))?.name ?? null;
   }, [filterMode, chatLists]);
 
+  const directChatByPeerId = useMemo(() => {
+    const map = new Map<string, Conversation>();
+    for (const conv of conversations) {
+      if (conv.type !== 'direct') continue;
+      const other = conv.members.find((m) => m.user_id !== currentUserId);
+      if (other) map.set(other.user_id, conv);
+    }
+    return map;
+  }, [conversations, currentUserId]);
+
+  const normalizedGlobalQuery = searchQuery.trim().replace(/^@+/, '');
+  const isGlobalSearchActive = viewMode === 'chats' && normalizedGlobalQuery.length > 0;
+  const activeSearchFilterCount =
+    (searchCategory !== 'all' ? 1 : 0) +
+    (searchDateRange !== 'any' ? 1 : 0) +
+    (searchFileType !== 'all' ? 1 : 0);
+
+  const searchDateFromIso = useMemo(() => {
+    if (searchDateRange === 'any') return null;
+    const ms =
+      searchDateRange === '24h'
+        ? 24 * 3600 * 1000
+        : searchDateRange === '7d'
+          ? 7 * 24 * 3600 * 1000
+          : 30 * 24 * 3600 * 1000;
+    return new Date(Date.now() - ms).toISOString();
+  }, [searchDateRange]);
+
+  useEffect(() => {
+    if (!isGlobalSearchActive) {
+      setGlobalResults([]);
+      setPeopleResults([]);
+      setHasMoreGlobal(false);
+      setGlobalSearchError(null);
+      setGlobalSearching(false);
+      return;
+    }
+
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setGlobalSearching(true);
+      setGlobalSearchError(null);
+      try {
+        if (searchCategory === 'people') {
+          const users = await contactService.searchDirectoryUsers(
+            normalizedGlobalQuery,
+            currentUserId
+          );
+          if (!active) return;
+          setPeopleResults(users);
+          setGlobalResults([]);
+          setHasMoreGlobal(false);
+          setRecentSearches(searchService.addRecentSearch(searchQuery));
+        } else {
+          const res = await searchService.searchGlobal({
+            query: normalizedGlobalQuery,
+            category: searchCategory,
+            dateFrom: searchDateFromIso,
+            fileType: searchFileType,
+            limit: GLOBAL_SEARCH_PAGE_SIZE,
+            offset: 0,
+          });
+          if (!active) return;
+          if (res.missingRpc) {
+            setMissingGlobalRpc(true);
+            const users = await contactService.searchDirectoryUsers(
+              normalizedGlobalQuery,
+              currentUserId
+            );
+            if (!active) return;
+            setPeopleResults(users);
+            setGlobalResults([]);
+            setHasMoreGlobal(false);
+          } else {
+            setMissingGlobalRpc(false);
+            setGlobalResults(res.results);
+            setPeopleResults([]);
+            setHasMoreGlobal(res.results.length === GLOBAL_SEARCH_PAGE_SIZE);
+          }
+          setRecentSearches(searchService.addRecentSearch(searchQuery));
+        }
+      } catch (err: unknown) {
+        if (active) {
+          setGlobalSearchError(
+            err instanceof Error ? err.message : 'Search failed. Please try again.'
+          );
+        }
+      } finally {
+        if (active) setGlobalSearching(false);
+      }
+    }, 260);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [
+    isGlobalSearchActive,
+    normalizedGlobalQuery,
+    searchCategory,
+    searchDateFromIso,
+    searchFileType,
+    currentUserId,
+    searchQuery,
+  ]);
+
+  // Never leak locked conversations/messages in global search results
+  const visibleGlobalResults = useMemo(() => {
+    return globalResults.filter((item) => {
+      if (!item.conversation_id) return true;
+      const conv = conversationMap.get(item.conversation_id);
+      const myMem = conv?.members.find((m) => m.user_id === currentUserId);
+      if (myMem?.is_locked) return false;
+      if (
+        item.category === 'messages' &&
+        myMem?.cleared_at &&
+        new Date(item.created_at).getTime() <= new Date(myMem.cleared_at).getTime()
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [globalResults, conversationMap, currentUserId]);
+
+  const handleLoadMoreGlobal = async () => {
+    if (
+      loadingMoreGlobal ||
+      !hasMoreGlobal ||
+      !normalizedGlobalQuery ||
+      searchCategory === 'people'
+    ) {
+      return;
+    }
+    setLoadingMoreGlobal(true);
+    try {
+      const res = await searchService.searchGlobal({
+        query: normalizedGlobalQuery,
+        category: searchCategory,
+        dateFrom: searchDateFromIso,
+        fileType: searchFileType,
+        limit: GLOBAL_SEARCH_PAGE_SIZE,
+        offset: globalResults.length,
+      });
+      setGlobalResults((prev) => [...prev, ...res.results]);
+      setHasMoreGlobal(res.results.length === GLOBAL_SEARCH_PAGE_SIZE);
+    } catch (err: unknown) {
+      setGlobalSearchError(
+        err instanceof Error ? err.message : 'Could not load more results.'
+      );
+    } finally {
+      setLoadingMoreGlobal(false);
+    }
+  };
+
+  const handleGlobalPersonAction = async (userId: string) => {
+    const existing = directChatByPeerId.get(userId);
+    if (existing) {
+      onSelectConversation(existing.id);
+      return;
+    }
+    setBusyPersonId(userId);
+    try {
+      await onStartDirectChat(userId);
+    } finally {
+      setBusyPersonId(null);
+    }
+  };
+
+  const handleOpenGlobalResult = (item: GlobalSearchResult) => {
+    if (item.category === 'people') {
+      void handleGlobalPersonAction(item.item_id);
+      return;
+    }
+    if (item.conversation_id) {
+      onSelectConversation(
+        item.conversation_id,
+        item.category === 'messages' ? item.item_id : undefined
+      );
+      return;
+    }
+    if (item.category === 'buzz') {
+      onOpenTab?.('buzz');
+      return;
+    }
+    if (item.category === 'communities') {
+      onSearchChange('');
+      setFilterMode('communities');
+    }
+  };
+
+  const globalCategoryIcon = (cat: GlobalSearchResult['category']) => {
+    switch (cat) {
+      case 'people':
+        return <User className="h-3.5 w-3.5" />;
+      case 'conversations':
+      case 'messages':
+        return <MessageSquare className="h-3.5 w-3.5" />;
+      case 'groups':
+      case 'communities':
+        return <Users className="h-3.5 w-3.5" />;
+      case 'channels':
+        return <Hash className="h-3.5 w-3.5" />;
+      case 'buzz':
+        return <Zap className="h-3.5 w-3.5" />;
+      case 'files':
+        return <Paperclip className="h-3.5 w-3.5" />;
+    }
+  };
+
+  const resetSearchFilters = () => {
+    setSearchCategory('all');
+    setSearchDateRange('any');
+    setSearchFileType('all');
+  };
+
+  // Dedicated Search Filters sub-page (matches Settings sub-pages with top Back button)
+  if (viewMode === 'chats' && searchFiltersOpen) {
+    return (
+      <div className="flex h-full flex-col bg-[var(--cf-surface)]">
+        <div className="flex min-h-[65px] items-center justify-between border-b border-[var(--cf-border)] px-4 py-3.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSearchFiltersOpen(false)}
+              aria-label="Back to chats"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="font-serif-editorial text-xl font-semibold text-[var(--cf-ink)] leading-tight">
+                Search Filters
+              </h1>
+              <p className="text-[11px] text-[var(--cf-muted)] truncate">
+                Refine global search across BuzzChat
+              </p>
+            </div>
+          </div>
+
+          {activeSearchFilterCount > 0 && (
+            <button
+              type="button"
+              onClick={resetSearchFilters}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--cf-muted)] hover:text-[var(--cf-ink)] transition-colors"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4 space-y-5">
+          {/* Category */}
+          <section className="space-y-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+              Search In
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {GLOBAL_SEARCH_CATEGORIES.map((cat) => {
+                const active = searchCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setSearchCategory(cat.id)}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                        : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Timeframe */}
+          <section className="space-y-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+              Timeframe
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {SEARCH_DATE_OPTIONS.map((opt) => {
+                const active = searchDateRange === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSearchDateRange(opt.id)}
+                    className={`rounded-xl border px-3 py-2.5 text-left text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)]/12 text-[var(--cf-ink)]'
+                        : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* File Type */}
+          <section className="space-y-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+              File Type
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {SEARCH_FILE_OPTIONS.map((opt) => {
+                const active = searchFileType === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSearchFileType(opt.id)}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      active
+                        ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                        : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Recent Searches */}
+          {recentSearches.length > 0 && (
+            <section className="space-y-2 border-t border-[var(--cf-border)] pt-4">
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                  Recent Searches
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    searchService.clearRecentSearches();
+                    setRecentSearches([]);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] text-[var(--cf-muted)] hover:text-[var(--cf-danger)]"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>Clear</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {recentSearches.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => {
+                      onSearchChange(item);
+                      setSearchFiltersOpen(false);
+                    }}
+                    className="rounded-full border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-1 text-xs text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]"
+                  >
+                    {item}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+
+        <div className="border-t border-[var(--cf-border)] p-4">
+          <button
+            type="button"
+            onClick={() => setSearchFiltersOpen(false)}
+            className="w-full rounded-xl bg-[var(--cf-accent)] px-4 py-2.5 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] transition-colors"
+          >
+            Apply Filters
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col bg-[var(--cf-surface)]">
       {/* Header */}
@@ -381,106 +865,125 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
         </div>
 
         {viewMode === 'chats' && (
-          <div ref={createMenuRef} className="relative">
-            <button
-              type="button"
-              onClick={() => setCreateMenuOpen((prev) => !prev)}
-              aria-expanded={createMenuOpen}
-              aria-label="Create new chat, group, channel, or community"
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--cf-accent)] px-2.5 py-1.5 text-xs font-semibold text-[var(--cf-accent-ink,#F5F0E5)] hover:bg-[var(--cf-accent-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>New</span>
-            </button>
-
-            {createMenuOpen && (
-              <div className="absolute right-0 top-10 z-30 w-56 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-1.5 shadow-xl">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreateMenuOpen(false);
-                    onNewChat();
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
-                >
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]">
-                    <MessageSquarePlus className="h-3.5 w-3.5" />
+          <div className="flex items-center gap-2">
+            {onOpenNotifications && (
+              <button
+                type="button"
+                onClick={onOpenNotifications}
+                title="Notifications"
+                aria-label="Open notifications"
+                className="relative flex md:hidden h-8 w-8 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+              >
+                <Bell className="h-4 w-4" />
+                {notificationsUnread > 0 && (
+                  <span className="tabular-nums absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--cf-accent)] px-1 text-[10px] font-semibold text-[var(--cf-accent-ink)]">
+                    {notificationsUnread > 99 ? '99+' : notificationsUnread}
                   </span>
-                  <div>
-                    <p className="font-semibold text-[var(--cf-ink)]">New Chat</p>
-                    <p className="text-[10.5px] text-[var(--cf-muted)]">Direct 1-on-1 message</p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreateMenuOpen(false);
-                    onOpenNewSpace('standard');
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
-                >
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]">
-                    <Users className="h-3.5 w-3.5" />
-                  </span>
-                  <div>
-                    <p className="font-semibold text-[var(--cf-ink)]">New Group</p>
-                    <p className="text-[10.5px] text-[var(--cf-muted)]">Standard group chat</p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreateMenuOpen(false);
-                    onOpenNewSpace('anonymous');
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
-                >
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#8B5CF6]/15 text-[#8B5CF6]">
-                    <EyeOff className="h-3.5 w-3.5" />
-                  </span>
-                  <div>
-                    <p className="font-semibold text-[var(--cf-ink)]">Anonymous Group</p>
-                    <p className="text-[10.5px] text-[var(--cf-muted)]">Chat using masked aliases</p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreateMenuOpen(false);
-                    onOpenNewSpace('channel');
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
-                >
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#F59E0B]/15 text-[#D97706] dark:text-[#FBBF24]">
-                    <Megaphone className="h-3.5 w-3.5" />
-                  </span>
-                  <div>
-                    <p className="font-semibold text-[var(--cf-ink)]">New Channel</p>
-                    <p className="text-[10.5px] text-[var(--cf-muted)]">Admin-only broadcasts</p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCreateMenuOpen(false);
-                    onOpenNewCommunity();
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
-                >
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#10B981]/15 text-[#10B981]">
-                    <Layers className="h-3.5 w-3.5" />
-                  </span>
-                  <div>
-                    <p className="font-semibold text-[var(--cf-ink)]">New Community</p>
-                    <p className="text-[10.5px] text-[var(--cf-muted)]">Group hub &amp; announcements</p>
-                  </div>
-                </button>
-              </div>
+                )}
+              </button>
             )}
+
+            <div ref={createMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setCreateMenuOpen((prev) => !prev)}
+                aria-expanded={createMenuOpen}
+                aria-label="Create new chat, group, channel, or community"
+                className="inline-flex items-center gap-1 rounded-lg bg-[var(--cf-accent)] px-2.5 py-1.5 text-xs font-semibold text-[var(--cf-accent-ink,#F5F0E5)] hover:bg-[var(--cf-accent-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New</span>
+              </button>
+
+              {createMenuOpen && (
+                <div className="absolute right-0 top-10 z-30 w-56 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-1.5 shadow-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateMenuOpen(false);
+                      onNewChat();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
+                  >
+                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]">
+                      <MessageSquarePlus className="h-3.5 w-3.5" />
+                    </span>
+                    <div>
+                      <p className="font-semibold text-[var(--cf-ink)]">New Chat</p>
+                      <p className="text-[10.5px] text-[var(--cf-muted)]">Direct 1-on-1 message</p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateMenuOpen(false);
+                      onOpenNewSpace('standard');
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
+                  >
+                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]">
+                      <Users className="h-3.5 w-3.5" />
+                    </span>
+                    <div>
+                      <p className="font-semibold text-[var(--cf-ink)]">New Group</p>
+                      <p className="text-[10.5px] text-[var(--cf-muted)]">Standard group chat</p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateMenuOpen(false);
+                      onOpenNewSpace('anonymous');
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
+                  >
+                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#8B5CF6]/15 text-[#8B5CF6]">
+                      <EyeOff className="h-3.5 w-3.5" />
+                    </span>
+                    <div>
+                      <p className="font-semibold text-[var(--cf-ink)]">Anonymous Group</p>
+                      <p className="text-[10.5px] text-[var(--cf-muted)]">Chat using masked aliases</p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateMenuOpen(false);
+                      onOpenNewSpace('channel');
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
+                  >
+                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#F59E0B]/15 text-[#D97706] dark:text-[#FBBF24]">
+                      <Megaphone className="h-3.5 w-3.5" />
+                    </span>
+                    <div>
+                      <p className="font-semibold text-[var(--cf-ink)]">New Channel</p>
+                      <p className="text-[10.5px] text-[var(--cf-muted)]">Admin-only broadcasts</p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateMenuOpen(false);
+                      onOpenNewCommunity();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
+                  >
+                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#10B981]/15 text-[#10B981]">
+                      <Layers className="h-3.5 w-3.5" />
+                    </span>
+                    <div>
+                      <p className="font-semibold text-[var(--cf-ink)]">New Community</p>
+                      <p className="text-[10.5px] text-[var(--cf-muted)]">Group hub &amp; announcements</p>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -496,38 +999,122 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
         )}
       </div>
 
-      {/* Search & Scrollable Filter Pills */}
+      {/* Global Search Input + Filter Page Trigger & Scrollable Pills */}
       <div className="space-y-2.5 border-b border-[var(--cf-border)] px-4 py-3">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cf-muted)]" />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search chats, groups, or messages..."
-            aria-label="Search chats, groups, or messages"
-            className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] py-2 pl-9 pr-8 text-sm text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--cf-accent)]"
-          />
-          {searchQuery && (
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--cf-muted)]" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder={
+                viewMode === 'chats'
+                  ? 'Search chats, people, messages, files...'
+                  : 'Search conversations or messages...'
+              }
+              aria-label="Global search"
+              className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] py-2 pl-9 pr-8 text-sm text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--cf-accent)]"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--cf-muted)] hover:text-[var(--cf-ink)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          {viewMode === 'chats' && (
             <button
               type="button"
-              onClick={() => onSearchChange('')}
-              aria-label="Clear search"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--cf-muted)] hover:text-[var(--cf-ink)]"
+              onClick={() => setSearchFiltersOpen(true)}
+              aria-label="Open search filters"
+              title="Search filters"
+              className={`relative flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                activeSearchFilterCount > 0
+                  ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]'
+                  : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
+              }`}
             >
-              <X className="h-3.5 w-3.5" />
+              <Filter className="h-4 w-4" />
+              {activeSearchFilterCount > 0 && (
+                <span className="tabular-nums absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--cf-accent)] px-1 text-[9.5px] font-semibold text-[var(--cf-accent-ink)]">
+                  {activeSearchFilterCount}
+                </span>
+              )}
             </button>
           )}
         </div>
 
-        {viewMode === 'chats' && (
+        {viewMode === 'chats' && isGlobalSearchActive && (
+          <div className="space-y-2">
+            <div
+              onWheel={(e) => {
+                if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                  e.currentTarget.scrollLeft += e.deltaY;
+                }
+              }}
+              className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1.5"
+            >
+              {GLOBAL_SEARCH_CATEGORIES.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setSearchCategory(cat.id)}
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    searchCategory === cat.id
+                      ? 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                      : 'border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            {(searchDateRange !== 'any' || searchFileType !== 'all') && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {searchDateRange !== 'any' && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchDateRange('any')}
+                    className="inline-flex items-center gap-1 rounded-full bg-[var(--cf-accent)]/15 px-2.5 py-0.5 text-[11px] font-medium text-[var(--cf-accent)] hover:bg-[var(--cf-accent)]/25"
+                  >
+                    <span>
+                      {SEARCH_DATE_OPTIONS.find((o) => o.id === searchDateRange)?.label}
+                    </span>
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+                {searchFileType !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchFileType('all')}
+                    className="inline-flex items-center gap-1 rounded-full bg-[var(--cf-accent)]/15 px-2.5 py-0.5 text-[11px] font-medium text-[var(--cf-accent)] hover:bg-[var(--cf-accent)]/25"
+                  >
+                    <span>
+                      {SEARCH_FILE_OPTIONS.find((o) => o.id === searchFileType)?.label}
+                    </span>
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {viewMode === 'chats' && !isGlobalSearchActive && (
           <div
             onWheel={(e) => {
               if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
                 e.currentTarget.scrollLeft += e.deltaY;
               }
             }}
-            className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto"
+            className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1.5"
           >
             <button
               type="button"
@@ -667,8 +1254,8 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
         )}
       </div>
 
-      {/* Top Rows: Locked Chats (when >=1) + Archived (always shown) */}
-      {viewMode === 'chats' && !searchQuery.trim() && (
+      {/* Top Rows: Locked Chats (when >=1) + Archived (always shown outside search & communities) */}
+      {viewMode === 'chats' && !isGlobalSearchActive && filterMode !== 'communities' && (
         <div className="shrink-0 divide-y divide-[var(--cf-border)] border-b border-[var(--cf-border)]">
           {lockedStats.count > 0 && (
             <button
@@ -728,14 +1315,179 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
         </div>
       )}
 
-      {/* Conversation List */}
+      {/* Conversation List / Global Search Results */}
       <div
         onScroll={() => {
           if (openMenu) setOpenMenu(null);
         }}
         className="flex-1 overflow-y-auto"
       >
-        {loading ? (
+        {isGlobalSearchActive ? (
+          globalSearching ? (
+            <div className="p-4 space-y-2.5">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-14 animate-pulse rounded-xl bg-[var(--cf-canvas)]" />
+              ))}
+            </div>
+          ) : globalSearchError ? (
+            <div className="p-5">
+              <div className="rounded-xl border border-[var(--cf-danger)]/40 bg-[var(--cf-danger-bg)] p-4 text-xs text-[var(--cf-danger)]">
+                {globalSearchError}
+              </div>
+            </div>
+          ) : searchCategory === 'people' || missingGlobalRpc ? (
+            peopleResults.length === 0 ? (
+              <div className="p-6 text-center space-y-1.5">
+                <p className="text-sm font-medium text-[var(--cf-ink)]">No people found</p>
+                <p className="text-xs leading-relaxed text-[var(--cf-muted)]">
+                  No account matched &ldquo;{searchQuery.trim()}&rdquo;.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--cf-border)]/70">
+                {peopleResults.map((user) => {
+                  const existing = directChatByPeerId.get(user.id);
+                  const isPending = existing?.request_status === 'pending';
+                  const isOutgoingPending =
+                    isPending && existing?.requested_by === currentUserId;
+                  const isIncomingPending =
+                    isPending && existing?.requested_by !== currentUserId;
+                  const isConnected = Boolean(existing && !isPending);
+                  const isPrivateAccount = Boolean(user.is_private_account);
+                  const isPrivateLocked = isPrivateAccount && !isConnected;
+
+                  return (
+                    <div
+                      key={user.id}
+                      className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--cf-surface-hover)] transition-colors"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onInspectProfile(user)}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      >
+                        <Avatar
+                          name={user.full_name}
+                          src={user.avatar_url}
+                          size="md"
+                          isOnline={!isPrivateLocked && onlineUserIds.has(user.id)}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-sm font-semibold text-[var(--cf-ink)]">
+                              {highlightMatch(user.full_name, searchQuery)}
+                            </p>
+                            {isPrivateAccount && (
+                              <Lock className="h-3 w-3 shrink-0 text-[var(--cf-muted)]" />
+                            )}
+                          </div>
+                          <p className="truncate text-xs text-[var(--cf-muted)]">
+                            @{highlightMatch(user.username, searchQuery)}
+                          </p>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busyPersonId === user.id}
+                        onClick={() => void handleGlobalPersonAction(user.id)}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--cf-accent)] px-3 py-1.5 text-xs font-medium text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] disabled:opacity-50"
+                      >
+                        {isConnected ? (
+                          <>
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            <span>Message</span>
+                          </>
+                        ) : isOutgoingPending ? (
+                          <>
+                            <Clock className="h-3.5 w-3.5" />
+                            <span>Pending</span>
+                          </>
+                        ) : isIncomingPending ? (
+                          <>
+                            <Inbox className="h-3.5 w-3.5" />
+                            <span>Review</span>
+                          </>
+                        ) : isPrivateAccount ? (
+                          <>
+                            <Send className="h-3.5 w-3.5" />
+                            <span>Request</span>
+                          </>
+                        ) : (
+                          <>
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            <span>Message</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          ) : visibleGlobalResults.length === 0 ? (
+            <div className="p-6 text-center space-y-1.5">
+              <FileText className="mx-auto h-7 w-7 text-[var(--cf-muted)]/60" />
+              <p className="text-sm font-medium text-[var(--cf-ink)]">No results found</p>
+              <p className="text-xs leading-relaxed text-[var(--cf-muted)]">
+                Nothing matched &ldquo;{searchQuery.trim()}&rdquo; with your current filters.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="divide-y divide-[var(--cf-border)]/70">
+                {visibleGlobalResults.map((item) => (
+                  <button
+                    key={`${item.category}-${item.item_id}`}
+                    type="button"
+                    onClick={() => handleOpenGlobalResult(item)}
+                    className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-[var(--cf-surface-hover)] transition-colors"
+                  >
+                    {item.category === 'people' || item.avatar_url ? (
+                      <Avatar name={item.title} src={item.avatar_url} size="sm" />
+                    ) : (
+                      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-accent)]">
+                        {globalCategoryIcon(item.category)}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-xs font-semibold text-[var(--cf-ink)]">
+                          {highlightMatch(item.title, searchQuery)}
+                        </p>
+                        <span className="shrink-0 rounded-full bg-[var(--cf-canvas)] px-2 py-0.5 text-[10px] font-medium capitalize text-[var(--cf-muted)]">
+                          {item.category}
+                        </span>
+                      </div>
+                      <p className="truncate text-[11px] text-[var(--cf-muted)]">
+                        {highlightMatch(item.subtitle, searchQuery)} ·{' '}
+                        {formatConversationDate(item.created_at)}
+                      </p>
+                      {item.snippet && (
+                        <p className="mt-0.5 line-clamp-2 text-xs text-[var(--cf-ink)]/85">
+                          {highlightMatch(item.snippet, searchQuery)}
+                        </p>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              {hasMoreGlobal && (
+                <div className="p-4 text-center">
+                  <button
+                    type="button"
+                    disabled={loadingMoreGlobal}
+                    onClick={() => void handleLoadMoreGlobal()}
+                    className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-4 py-2 text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] disabled:opacity-50"
+                  >
+                    {loadingMoreGlobal ? 'Loading more...' : 'Load more results'}
+                  </button>
+                </div>
+              )}
+            </>
+          )
+        ) : loading ? (
           <div className="space-y-1 p-3">
             {Array.from({ length: 6 }).map((_, idx) => (
               <div
@@ -1348,8 +2100,8 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
           </div>
         )}
 
-        {/* Global Message Search Results */}
-        {searchQuery.trim().length > 0 && (
+        {/* Message Search Results (used in Archived / Locked views, or if Global RPC is unavailable) */}
+        {searchQuery.trim().length > 0 && (viewMode !== 'chats' || missingGlobalRpc) && (
           <div className="border-t border-[var(--cf-border)] px-4 py-3">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-xs font-semibold text-[var(--cf-muted)]">

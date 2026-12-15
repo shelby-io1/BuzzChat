@@ -916,7 +916,7 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
           </nav>
 
           {onSignOutRequest && (
-            <div className="mt-3 border-t border-[var(--cf-border)] pt-3">
+            <div className="mt-3 border-t border-[var(--cf-border)] pt-3 md:hidden">
               <button
                 type="button"
                 onClick={onSignOutRequest}
