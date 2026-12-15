@@ -7,15 +7,30 @@ import {
   BellOff,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Clock,
+  Download,
+  Eraser,
   EyeOff,
+  Flag,
+  Image as ImageIcon,
   Inbox,
+  ListPlus,
+  Lock,
+  LogOut,
   Megaphone,
   MessageSquare,
+  MoreVertical,
   Phone,
   Pin,
   Search,
+  Star,
+  Trash2,
+  Unlock,
+  User,
+  Users,
   Video,
   X,
 } from 'lucide-react';
@@ -49,11 +64,21 @@ interface ConversationPanelProps {
   showReadReceipts: boolean;
   showDeletedNotice: boolean;
   infoOpen: boolean;
+  openSearchSignal?: number;
   jumpTargetMessageId: string | null;
   onClearJumpTarget: () => void;
   onBackMobile: () => void;
   onToggleInfo: () => void;
+  onOpenMedia: () => void;
   onToggleMute: () => void;
+  onToggleFavorite: () => void;
+  onToggleLock: () => void;
+  onOpenAddToList: () => void;
+  onRequestClearChat: () => void;
+  onExportChat: () => void;
+  onReportConversation: () => void;
+  onToggleBlockUser?: () => void;
+  onRequestDeleteConversation: () => void;
   onTyping: () => void;
   onSendMessage: (params: {
     content: string;
@@ -108,11 +133,21 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   showReadReceipts,
   showDeletedNotice,
   infoOpen,
+  openSearchSignal = 0,
   jumpTargetMessageId,
   onClearJumpTarget,
   onBackMobile,
   onToggleInfo,
+  onOpenMedia,
   onToggleMute,
+  onToggleFavorite,
+  onToggleLock,
+  onOpenAddToList,
+  onRequestClearChat,
+  onExportChat,
+  onReportConversation,
+  onToggleBlockUser,
+  onRequestDeleteConversation,
   onTyping,
   onSendMessage,
   onCreatePoll,
@@ -145,6 +180,8 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
 
   const [inChatSearchOpen, setInChatSearchOpen] = useState(false);
   const [inChatQuery, setInChatQuery] = useState('');
+  const [headerMenuView, setHeaderMenuView] = useState<'closed' | 'main' | 'more'>('closed');
+  const headerMenuRef = useRef<HTMLDivElement>(null);
   const [matchIndex, setMatchIndex] = useState(0);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
@@ -193,7 +230,33 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
   useEffect(() => {
     setPinnedDrawerOpen(false);
     setActivePinnedIndex(0);
+    setHeaderMenuView('closed');
   }, [conversation.id]);
+
+  useEffect(() => {
+    if (openSearchSignal > 0) {
+      setInChatSearchOpen(true);
+      setInChatQuery('');
+    }
+  }, [openSearchSignal]);
+
+  useEffect(() => {
+    if (headerMenuView === 'closed') return;
+    const onOutside = (e: MouseEvent) => {
+      if (headerMenuRef.current && !headerMenuRef.current.contains(e.target as Node)) {
+        setHeaderMenuView('closed');
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setHeaderMenuView('closed');
+    };
+    document.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [headerMenuView]);
 
   useEffect(() => {
     if (activePinnedIndex >= pinnedMessages.length) {
@@ -552,36 +615,298 @@ export const ConversationPanel: React.FC<ConversationPanelProps> = ({
               </button>
             </>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              setInChatSearchOpen((prev) => !prev);
-              setInChatQuery('');
-            }}
-            aria-label="Search in conversation"
-            title="Search in conversation"
-            className={`rounded-lg p-2 transition-colors ${
-              inChatSearchOpen
-                ? 'bg-[var(--cf-surface)] text-[var(--cf-accent)]'
-                : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]'
-            }`}
-          >
-            <Search className="h-4 w-4" />
-          </button>
+          <div ref={headerMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() =>
+                setHeaderMenuView((prev) => (prev === 'closed' ? 'main' : 'closed'))
+              }
+              aria-expanded={headerMenuView !== 'closed'}
+              aria-label="Conversation options"
+              title="More options"
+              className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+                headerMenuView !== 'closed'
+                  ? 'bg-[var(--cf-surface)] text-[var(--cf-ink)]'
+                  : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]'
+              }`}
+            >
+              <MoreVertical className="h-4.5 w-4.5" />
+            </button>
 
-          <button
-            type="button"
-            onClick={onToggleMute}
-            aria-label={display.myMembership?.is_muted ? 'Unmute conversation' : 'Mute conversation'}
-            title={display.myMembership?.is_muted ? 'Unmute alerts' : 'Mute alerts'}
-            className="rounded-lg p-2 text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)] transition-colors"
-          >
-            {display.myMembership?.is_muted ? (
-              <BellOff className="h-4 w-4" />
-            ) : (
-              <Bell className="h-4 w-4" />
+            {headerMenuView !== 'closed' && (
+              <div
+                role="menu"
+                className="absolute right-0 top-11 z-40 w-56 overflow-hidden rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] py-1.5 shadow-xl"
+              >
+                {headerMenuView === 'main' ? (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuView('closed');
+                        if (!infoOpen) onToggleInfo();
+                      }}
+                      className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                    >
+                      {display.isGroup ? (
+                        <Users className="h-4 w-4 text-[var(--cf-muted)]" />
+                      ) : (
+                        <User className="h-4 w-4 text-[var(--cf-muted)]" />
+                      )}
+                      <span>
+                        {display.isChannel
+                          ? 'Channel info'
+                          : display.isGroup
+                            ? 'Group info'
+                            : 'View contact'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuView('closed');
+                        setInChatSearchOpen(true);
+                        setInChatQuery('');
+                      }}
+                      className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                    >
+                      <Search className="h-4 w-4 text-[var(--cf-muted)]" />
+                      <span>Search</span>
+                    </button>
+
+                    {display.isGroup && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setHeaderMenuView('closed');
+                          onOpenMedia();
+                        }}
+                        className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                      >
+                        <ImageIcon className="h-4 w-4 text-[var(--cf-muted)]" />
+                        <span>Media, links and docs</span>
+                      </button>
+                    )}
+
+                    {!display.isGroup && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setHeaderMenuView('closed');
+                          onReportConversation();
+                        }}
+                        className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                      >
+                        <Flag className="h-4 w-4 text-[var(--cf-muted)]" />
+                        <span>Report</span>
+                      </button>
+                    )}
+
+                    {!display.isGroup && onToggleBlockUser && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setHeaderMenuView('closed');
+                          onToggleBlockUser();
+                        }}
+                        className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                      >
+                        <Ban className="h-4 w-4 text-[var(--cf-muted)]" />
+                        <span>{isBlockedByMe ? 'Unblock' : 'Block'}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuView('closed');
+                        onToggleMute();
+                      }}
+                      className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                    >
+                      {display.myMembership?.is_muted ? (
+                        <Bell className="h-4 w-4 text-[var(--cf-muted)]" />
+                      ) : (
+                        <BellOff className="h-4 w-4 text-[var(--cf-muted)]" />
+                      )}
+                      <span>
+                        {display.myMembership?.is_muted
+                          ? 'Unmute notifications'
+                          : 'Mute notifications'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuView('closed');
+                        onToggleLock();
+                      }}
+                      className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                    >
+                      {display.myMembership?.is_locked ? (
+                        <Unlock className="h-4 w-4 text-[var(--cf-muted)]" />
+                      ) : (
+                        <Lock className="h-4 w-4 text-[var(--cf-muted)]" />
+                      )}
+                      <span>
+                        {display.myMembership?.is_locked ? 'Unlock chat' : 'Chat lock'}
+                      </span>
+                    </button>
+
+                    <div className="my-1 border-t border-[var(--cf-border)]" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => setHeaderMenuView('more')}
+                      className="flex w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                    >
+                      <span>More</span>
+                      <ChevronRight className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setHeaderMenuView('main')}
+                      className="flex w-full items-center gap-2 border-b border-[var(--cf-border)] px-3 py-1.5 mb-1 text-left text-[11px] font-semibold text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      <span>Back</span>
+                    </button>
+
+                    {!display.isGroup && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setHeaderMenuView('closed');
+                          onOpenMedia();
+                        }}
+                        className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                      >
+                        <ImageIcon className="h-4 w-4 text-[var(--cf-muted)]" />
+                        <span>Media, links and docs</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuView('closed');
+                        onToggleFavorite();
+                      }}
+                      className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                    >
+                      <Star
+                        className={`h-4 w-4 ${
+                          display.myMembership?.is_favorite
+                            ? 'fill-amber-400 text-amber-400'
+                            : 'text-[var(--cf-muted)]'
+                        }`}
+                      />
+                      <span>
+                        {display.myMembership?.is_favorite
+                          ? 'Remove from Favourites'
+                          : 'Add to Favourites'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuView('closed');
+                        onOpenAddToList();
+                      }}
+                      className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                    >
+                      <ListPlus className="h-4 w-4 text-[var(--cf-muted)]" />
+                      <span>Add to list</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuView('closed');
+                        onExportChat();
+                      }}
+                      className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-ink)] hover:bg-[var(--cf-surface)]"
+                    >
+                      <Download className="h-4 w-4 text-[var(--cf-muted)]" />
+                      <span>Export chat</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setHeaderMenuView('closed');
+                        onRequestClearChat();
+                      }}
+                      className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-danger)] hover:bg-[var(--cf-danger-bg)]"
+                    >
+                      <Eraser className="h-4 w-4" />
+                      <span>Clear chat</span>
+                    </button>
+
+                    {display.isGroup && (
+                      <>
+                        <div className="my-1 border-t border-[var(--cf-border)]" />
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderMenuView('closed');
+                            onReportConversation();
+                          }}
+                          className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-danger)] hover:bg-[var(--cf-danger-bg)]"
+                        >
+                          <Flag className="h-4 w-4" />
+                          <span>Report group</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderMenuView('closed');
+                            onRequestDeleteConversation();
+                          }}
+                          className="flex w-full items-center gap-3 px-3.5 py-2 text-left text-xs font-medium text-[var(--cf-danger)] hover:bg-[var(--cf-danger-bg)]"
+                        >
+                          {display.isAdmin ? (
+                            <>
+                              <Trash2 className="h-4 w-4" />
+                              <span>Delete group</span>
+                            </>
+                          ) : (
+                            <>
+                              <LogOut className="h-4 w-4" />
+                              <span>Leave group</span>
+                            </>
+                          )}
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
             )}
-          </button>
+          </div>
         </div>
       </header>
 

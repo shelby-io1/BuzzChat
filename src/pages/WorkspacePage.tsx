@@ -27,7 +27,7 @@ import { SearchPane } from '../components/workspace/SearchPane';
 import { ProfilePane } from '../components/workspace/ProfilePane';
 import { ModerationPane } from '../components/workspace/ModerationPane';
 import { ConversationPanel } from '../components/chat/ConversationPanel';
-import { InfoDrawer } from '../components/chat/InfoDrawer';
+import { InfoDrawer, type InfoDrawerTab } from '../components/chat/InfoDrawer';
 import { CallModal } from '../components/modals/CallModal';
 import { ChatListsModal } from '../components/modals/ChatListsModal';
 import { ChatLockPinModal } from '../components/modals/ChatLockPinModal';
@@ -152,6 +152,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const [jumpTargetMessageId, setJumpTargetMessageId] = useState<string | null>(null);
 
   const [infoOpen, setInfoOpen] = useState(false);
+  const [infoDrawerTab, setInfoDrawerTab] = useState<InfoDrawerTab>('overview');
+  const [inChatSearchSignal, setInChatSearchSignal] = useState(0);
   const [inspectedProfile, setInspectedProfile] = useState<Profile | null>(null);
   const [lightboxState, setLightboxState] = useState<{
     attachment: Attachment;
@@ -2206,6 +2208,135 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     ? getConversationDisplay(activeConversation, currentUserId, contactsMap)
     : null;
 
+  const handleStartActiveCall = (callType: 'audio' | 'video') => {
+    if (!activeConversation || !activeDisplay) return;
+    if (activeDisplay.isGroup) {
+      const groupPeers: CallPeer[] = activeConversation.members
+        .filter((m) => m.user_id !== currentUserId && Boolean(m.profile))
+        .map((m) => ({
+          id: m.profile!.id,
+          full_name: m.profile!.full_name,
+          username: m.profile!.username,
+          avatar_url: m.profile!.avatar_url,
+        }));
+      if (groupPeers.length === 0) return;
+      void startCall({
+        conversationId: activeConversation.id,
+        callType,
+        isGroupCall: true,
+        title: activeDisplay.title,
+        peers: groupPeers,
+      });
+      return;
+    }
+    const peerProfile = activeDisplay.otherProfile;
+    if (!peerProfile) return;
+    void startCall({
+      conversationId: activeConversation.id,
+      callType,
+      peer: {
+        id: peerProfile.id,
+        full_name: peerProfile.full_name,
+        username: peerProfile.username,
+        avatar_url: peerProfile.avatar_url,
+      },
+    });
+  };
+
+  const handleExportActiveChat = () => {
+    if (!activeConversation || !activeDisplay) return;
+    const exportable = messages.filter((m) => !m.deleted_at);
+    if (exportable.length === 0) {
+      showToast('No messages to export in this chat yet.', 'info');
+      return;
+    }
+    const lines = [
+      `BuzzChat Conversation Export — ${activeDisplay.title}`,
+      `Exported on ${new Date().toLocaleString()}`,
+      '----------------------------------------',
+      ...exportable.map((m) => {
+        const ts = new Date(m.created_at).toLocaleString();
+        const sender = activeDisplay.isAnonymous
+          ? getAnonymousMemberDisplay(
+              activeConversation.members.find((mem) => mem.user_id === m.sender_id)
+            ).alias
+          : m.sender?.full_name || (m.sender_id === currentUserId ? 'You' : 'Member');
+        const body =
+          formatCallLogPreview(m.content) ||
+          m.content ||
+          (m.attachments && m.attachments.length > 0
+            ? `[Attachment: ${m.attachments.map((a) => a.file_name).join(', ')}]`
+            : '[Message]');
+        return `[${ts}] ${sender}: ${body}`;
+      }),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeName =
+      activeDisplay.title.replace(/[^a-z0-9_-]+/gi, '_').slice(0, 40) || 'chat';
+    a.href = url;
+    a.download = `BuzzChat_${safeName}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Chat transcript exported.', 'success');
+  };
+
+  const handleReportActiveConversation = () => {
+    if (!activeConversation || !activeDisplay) return;
+    if (!activeDisplay.isGroup) {
+      const peer = activeDisplay.otherProfile;
+      if (!peer) return;
+      setReportModalState({
+        open: true,
+        targetType: 'account',
+        targetId: peer.id,
+        targetLabel: `${peer.full_name} (@${peer.username})`,
+      });
+      return;
+    }
+    if (activeConversation.community_id) {
+      setReportModalState({
+        open: true,
+        targetType: 'community',
+        targetId: activeConversation.community_id,
+        targetLabel: activeDisplay.title,
+        communityId: activeConversation.community_id,
+      });
+      return;
+    }
+    const recentOtherMsg = [...messages]
+      .reverse()
+      .find((m) => !m.deleted_at && m.sender_id !== currentUserId);
+    const latestMsg =
+      recentOtherMsg ?? [...messages].reverse().find((m) => !m.deleted_at);
+    if (latestMsg) {
+      setReportModalState({
+        open: true,
+        targetType: 'message',
+        targetId: latestMsg.id,
+        targetLabel: `Group "${activeDisplay.title}"`,
+      });
+      return;
+    }
+    const otherAdmin =
+      activeConversation.members.find(
+        (m) => m.user_id !== currentUserId && m.role === 'admin'
+      ) ?? activeConversation.members.find((m) => m.user_id !== currentUserId);
+    if (otherAdmin) {
+      setReportModalState({
+        open: true,
+        targetType: 'account',
+        targetId: otherAdmin.user_id,
+        targetLabel: `Group "${activeDisplay.title}"`,
+      });
+      return;
+    }
+    showToast('No other members or messages in this group to report.', 'info');
+  };
+
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--cf-canvas)] text-[var(--cf-ink)]">
       {/* Offline / Realtime Reconnecting Banner */}
@@ -2505,15 +2636,54 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               showReadReceipts={settings?.show_read_receipts ?? true}
               showDeletedNotice={settings?.show_deleted_notice ?? true}
               infoOpen={infoOpen}
+              openSearchSignal={inChatSearchSignal}
               jumpTargetMessageId={jumpTargetMessageId}
               onClearJumpTarget={() => setJumpTargetMessageId(null)}
               onBackMobile={() => navigate('/app')}
-              onToggleInfo={() => setInfoOpen((prev) => !prev)}
+              onToggleInfo={() => {
+                setInfoDrawerTab('overview');
+                setInfoOpen((prev) => !prev);
+              }}
+              onOpenMedia={() => {
+                setInfoDrawerTab('media');
+                setInfoOpen(true);
+              }}
               onToggleMute={() =>
                 void handleToggleMute(
                   activeConversation.id,
                   activeDisplay?.myMembership?.is_muted ?? false
                 )
+              }
+              onToggleFavorite={() =>
+                void handleToggleFavorite(
+                  activeConversation.id,
+                  activeDisplay?.myMembership?.is_favorite ?? false
+                )
+              }
+              onToggleLock={() =>
+                void handleToggleLock(
+                  activeConversation.id,
+                  activeDisplay?.myMembership?.is_locked ?? false
+                )
+              }
+              onOpenAddToList={() => setConversationForList(activeConversation)}
+              onRequestClearChat={() => setConversationToClear(activeConversation)}
+              onExportChat={handleExportActiveChat}
+              onReportConversation={handleReportActiveConversation}
+              onToggleBlockUser={
+                !activeDisplay?.isGroup && activeDisplay?.otherProfile
+                  ? () => {
+                      const peer = activeDisplay.otherProfile!;
+                      void handleToggleBlockUser(
+                        peer.id,
+                        activeDisplay.title,
+                        blockedUserIds.has(peer.id)
+                      );
+                    }
+                  : undefined
+              }
+              onRequestDeleteConversation={() =>
+                setConversationToDelete(activeConversation)
               }
               onTyping={handleTyping}
               onSendMessage={handleSendMessage}
@@ -2565,39 +2735,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 if (!peer) return;
                 void handleToggleBlockUser(peer.id, activeDisplay.title, true);
               }}
-              onStartCall={(callType) => {
-                if (activeDisplay?.isGroup) {
-                  const groupPeers: CallPeer[] = activeConversation.members
-                    .filter((m) => m.user_id !== currentUserId && Boolean(m.profile))
-                    .map((m) => ({
-                      id: m.profile!.id,
-                      full_name: m.profile!.full_name,
-                      username: m.profile!.username,
-                      avatar_url: m.profile!.avatar_url,
-                    }));
-                  if (groupPeers.length === 0) return;
-                  void startCall({
-                    conversationId: activeConversation.id,
-                    callType,
-                    isGroupCall: true,
-                    title: activeDisplay.title,
-                    peers: groupPeers,
-                  });
-                  return;
-                }
-                const peerProfile = activeDisplay?.otherProfile;
-                if (!peerProfile) return;
-                void startCall({
-                  conversationId: activeConversation.id,
-                  callType,
-                  peer: {
-                    id: peerProfile.id,
-                    full_name: peerProfile.full_name,
-                    username: peerProfile.username,
-                    avatar_url: peerProfile.avatar_url,
-                  },
-                });
-              }}
+              onStartCall={handleStartActiveCall}
             />
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
@@ -2634,13 +2772,21 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             >
               <InfoDrawer
                 open={infoOpen}
+                initialTab={infoDrawerTab}
                 conversation={activeConversation}
                 conversations={conversations}
+                messages={messages}
                 inspectedProfile={inspectedProfile}
                 attachments={drawerAttachments}
                 contactsMap={contactsMap}
                 currentUserId={currentUserId}
                 onlineUserIds={onlineUserIds}
+                isBlockedByMe={Boolean(
+                  !activeDisplay?.isGroup &&
+                    activeDisplay?.otherProfile &&
+                    blockedUserIds.has(activeDisplay.otherProfile.id)
+                )}
+                inCall={Boolean(callSession)}
                 onClose={() => {
                   setInfoOpen(false);
                   setInspectedProfile(null);
@@ -2650,6 +2796,83 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   setLightboxState({ attachment })
                 }
                 onStartDirectChat={handleStartDirectChat}
+                onSelectConversation={(convId) => {
+                  setInfoOpen(false);
+                  handleSelectConversation(convId);
+                }}
+                onCreateGroupWithContact={() => {
+                  setInfoOpen(false);
+                  setNewGroupModal({
+                    open: true,
+                    kind: 'standard',
+                    community: null,
+                  });
+                }}
+                onStartCall={handleStartActiveCall}
+                onTriggerInChatSearch={() => {
+                  setInfoOpen(false);
+                  setInChatSearchSignal((n) => n + 1);
+                }}
+                onToggleMute={
+                  activeConversation
+                    ? () =>
+                        void handleToggleMute(
+                          activeConversation.id,
+                          activeDisplay?.myMembership?.is_muted ?? false
+                        )
+                    : undefined
+                }
+                onTogglePin={
+                  activeConversation
+                    ? () =>
+                        void handleTogglePin(
+                          activeConversation.id,
+                          activeDisplay?.myMembership?.is_pinned ?? false
+                        )
+                    : undefined
+                }
+                onToggleFavorite={
+                  activeConversation
+                    ? () =>
+                        void handleToggleFavorite(
+                          activeConversation.id,
+                          activeDisplay?.myMembership?.is_favorite ?? false
+                        )
+                    : undefined
+                }
+                onToggleLock={
+                  activeConversation
+                    ? () =>
+                        void handleToggleLock(
+                          activeConversation.id,
+                          activeDisplay?.myMembership?.is_locked ?? false
+                        )
+                    : undefined
+                }
+                onOpenAddToList={
+                  activeConversation
+                    ? () => setConversationForList(activeConversation)
+                    : undefined
+                }
+                onExportChat={handleExportActiveChat}
+                onRequestClearChat={
+                  activeConversation
+                    ? () => setConversationToClear(activeConversation)
+                    : undefined
+                }
+                onToggleBlockUser={
+                  !activeDisplay?.isGroup && activeDisplay?.otherProfile
+                    ? () => {
+                        const peer = activeDisplay.otherProfile!;
+                        void handleToggleBlockUser(
+                          peer.id,
+                          activeDisplay.title,
+                          blockedUserIds.has(peer.id)
+                        );
+                      }
+                    : undefined
+                }
+                onReportConversation={handleReportActiveConversation}
                 onLeftOrDeletedConversation={() => {
                   setInfoOpen(false);
                   navigate('/app', { replace: true });

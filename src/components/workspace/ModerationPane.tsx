@@ -209,18 +209,18 @@ export const ModerationPane: React.FC<ModerationPaneProps> = ({
   return (
     <div className="flex h-full flex-col bg-[var(--cf-canvas)] text-[var(--cf-ink)]">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--cf-border)] bg-[var(--cf-surface)] px-5 py-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <Shield className="h-5 w-5 text-[var(--cf-accent)]" />
-            <h1 className="font-serif-editorial text-xl font-semibold">
+      <div className="flex items-start sm:items-center justify-between gap-3 border-b border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 sm:px-5 py-3.5 sm:py-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Shield className="h-5 w-5 shrink-0 text-[var(--cf-accent)]" />
+            <h1 className="font-serif-editorial text-lg sm:text-xl font-semibold leading-tight">
               Moderation Dashboard
             </h1>
             <span className="rounded-full border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--cf-accent)]">
               {isPlatformMod ? 'Platform Moderator' : 'Community Moderator'}
             </span>
           </div>
-          <p className="mt-0.5 text-xs text-[var(--cf-muted)]">
+          <p className="mt-1 text-xs text-[var(--cf-muted)]">
             Review reports, enforce safety rules, handle appeals, and inspect immutable audit logs.
           </p>
         </div>
@@ -228,10 +228,13 @@ export const ModerationPane: React.FC<ModerationPaneProps> = ({
         <button
           type="button"
           onClick={() => void loadAll()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--cf-surface-hover)]"
+          disabled={loading}
+          aria-label="Refresh moderation queue"
+          title="Refresh"
+          className="inline-flex h-9 w-9 sm:h-auto sm:w-auto shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] sm:px-3 sm:py-1.5 text-xs font-medium hover:bg-[var(--cf-surface-hover)] transition-colors disabled:opacity-50"
         >
-          <RefreshCw className="h-3.5 w-3.5" />
-          <span>Refresh</span>
+          <RefreshCw className={`h-4 w-4 sm:h-3.5 sm:w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <span className="hidden sm:inline">Refresh</span>
         </button>
       </div>
 
