@@ -1,11 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
-  Bell,
   Camera,
   Check,
   Image as ImageIcon,
-  LogOut,
   RefreshCw,
   Trash2,
   X,
@@ -22,8 +20,6 @@ import type { UserBlock } from '../../types/chat';
 interface ProfilePaneProps {
   initialSection?: 'profile' | 'settings';
   onSignOutRequest: () => void;
-  notificationsUnread?: number;
-  onOpenNotifications?: () => void;
   onOpenShareHandle: () => void;
   onOpenArchived?: () => void;
   onRefreshConversations?: () => Promise<void>;
@@ -35,8 +31,6 @@ interface ProfilePaneProps {
 export const ProfilePane: React.FC<ProfilePaneProps> = ({
   initialSection = 'profile',
   onSignOutRequest,
-  notificationsUnread = 0,
-  onOpenNotifications,
   onOpenShareHandle,
   onOpenArchived,
   onRefreshConversations,
@@ -259,34 +253,6 @@ export const ProfilePane: React.FC<ProfilePaneProps> = ({
           <p className="mt-0.5 text-xs text-[var(--cf-muted)]">
             Identity, privacy, and app settings
           </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5 md:hidden">
-          {onOpenNotifications && (
-            <button
-              type="button"
-              onClick={onOpenNotifications}
-              aria-label="Open notifications"
-              title="Notifications"
-              className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
-            >
-              <Bell className="h-4 w-4" />
-              {notificationsUnread > 0 && (
-                <span className="tabular-nums absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--cf-accent)] px-1 text-[10px] font-semibold text-[var(--cf-accent-ink)]">
-                  {notificationsUnread > 99 ? '99+' : notificationsUnread}
-                </span>
-              )}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onSignOutRequest}
-            aria-label="Sign out"
-            title="Sign out"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--cf-danger)] hover:bg-[var(--cf-danger-bg)] transition-colors"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>Sign out</span>
-          </button>
         </div>
       </div>
 

@@ -2336,8 +2336,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   navigate(`/app/search?u=${encodeURIComponent(uname)}`);
                 }}
                 onStartDirectChat={handleStartDirectChat}
-                notificationsUnread={unreadNotificationsCount}
-                onOpenNotifications={() => setNotificationsOpen(true)}
               />
             )}
 
@@ -2441,8 +2439,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               <ProfilePane
                 initialSection={initialProfileSection}
                 onSignOutRequest={() => setConfirmSignOut(true)}
-                notificationsUnread={unreadNotificationsCount}
-                onOpenNotifications={() => setNotificationsOpen(true)}
                 onOpenShareHandle={() => setShareHandleOpen(true)}
                 onOpenArchived={() => {
                   setActiveTab('chats');
