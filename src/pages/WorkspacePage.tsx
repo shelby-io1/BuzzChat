@@ -3047,7 +3047,13 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           setNotificationsOpen(false);
           if (notif.conversation_id) {
             handleSelectConversation(notif.conversation_id);
-          } else if (notif.type === 'moderation_warning') {
+          } else if (notif.type === 'support_feedback' && canAccessModeration) {
+            setActiveTab('moderation');
+            navigate('/app/moderation');
+          } else if (
+            notif.type === 'moderation_warning' ||
+            notif.type === 'support_reply'
+          ) {
             setActiveTab('profile');
             navigate('/app/settings');
           }

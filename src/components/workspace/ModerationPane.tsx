@@ -6,20 +6,25 @@ import {
   FileText,
   Filter,
   Gavel,
+  LifeBuoy,
   RefreshCw,
   Scale,
+  Send,
   Shield,
   ShieldAlert,
 } from 'lucide-react';
+import { feedbackService } from '../../services/feedbackService';
 import { moderationService } from '../../services/moderationService';
 import { useToast } from '../../contexts/ToastContext';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { formatConversationDate } from '../../utils/formatters';
 import type {
+  FeedbackStatus,
   ModerationAction,
   ModerationAppeal,
   ModerationReport,
   Profile,
+  UserFeedback,
 } from '../../types/chat';
 
 interface ModerationPaneProps {
@@ -55,10 +60,17 @@ export const ModerationPane: React.FC<ModerationPaneProps> = ({
     currentProfile?.app_role === 'moderator' || currentProfile?.app_role === 'admin';
   const hasAccess = isPlatformMod || isCommunityModerator;
 
-  const [tab, setTab] = useState<'reports' | 'appeals' | 'audit'>('reports');
+  const [tab, setTab] = useState<'reports' | 'appeals' | 'feedback' | 'audit'>('reports');
   const [reports, setReports] = useState<ModerationReport[]>([]);
   const [actions, setActions] = useState<ModerationAction[]>([]);
   const [appeals, setAppeals] = useState<ModerationAppeal[]>([]);
+  const [feedbackItems, setFeedbackItems] = useState<UserFeedback[]>([]);
+  const [feedbackMissingTable, setFeedbackMissingTable] = useState(false);
+  const [feedbackStatusFilter, setFeedbackStatusFilter] = useState<string>('open');
+  const [feedbackCategoryFilter, setFeedbackCategoryFilter] = useState<string>('all');
+  const [feedbackReplies, setFeedbackReplies] = useState<Record<string, string>>({});
+  const [feedbackStatuses, setFeedbackStatuses] = useState<Record<string, FeedbackStatus>>({});
+  const [replyingFeedbackId, setReplyingFeedbackId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [missingTable, setMissingTable] = useState(false);
 
@@ -87,7 +99,7 @@ export const ModerationPane: React.FC<ModerationPaneProps> = ({
     }
     setLoading(true);
     try {
-      const [reportsRes, actionsRes, appealsRes] = await Promise.all([
+      const [reportsRes, actionsRes, appealsRes, feedbackRes] = await Promise.all([
         moderationService.listReports({
           status: statusFilter,
           targetType: targetFilter,
@@ -95,11 +107,19 @@ export const ModerationPane: React.FC<ModerationPaneProps> = ({
         }),
         moderationService.listModerationActions(60),
         moderationService.listAppeals(),
+        isPlatformMod
+          ? feedbackService.listAllFeedback({
+              status: feedbackStatusFilter,
+              category: feedbackCategoryFilter,
+            })
+          : Promise.resolve({ items: [] as UserFeedback[], missingTable: false }),
       ]);
       setReports(reportsRes.reports);
       setMissingTable(reportsRes.missingTable);
       setActions(actionsRes);
       setAppeals(appealsRes);
+      setFeedbackItems(feedbackRes.items);
+      setFeedbackMissingTable(feedbackRes.missingTable);
     } catch (err: unknown) {
       showToast(
         err instanceof Error ? err.message : 'Unable to load moderation queue.',
@@ -108,7 +128,16 @@ export const ModerationPane: React.FC<ModerationPaneProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [hasAccess, statusFilter, targetFilter, severityFilter, showToast]);
+  }, [
+    hasAccess,
+    isPlatformMod,
+    statusFilter,
+    targetFilter,
+    severityFilter,
+    feedbackStatusFilter,
+    feedbackCategoryFilter,
+    showToast,
+  ]);
 
   useEffect(() => {
     void loadAll();
@@ -192,6 +221,36 @@ export const ModerationPane: React.FC<ModerationPaneProps> = ({
     }
   };
 
+  const handleRespondToFeedback = async (ticket: UserFeedback) => {
+    const reply = (feedbackReplies[ticket.id] ?? '').trim();
+    const nextStatus =
+      feedbackStatuses[ticket.id] ??
+      (ticket.status === 'open' ? 'resolved' : ticket.status);
+    setReplyingFeedbackId(ticket.id);
+    try {
+      await feedbackService.respondToFeedback({
+        feedbackId: ticket.id,
+        status: nextStatus,
+        adminReply: reply || undefined,
+      });
+      setFeedbackReplies((prev) => ({ ...prev, [ticket.id]: '' }));
+      showToast(
+        reply
+          ? 'Reply sent to user and ticket updated.'
+          : `Ticket status updated to ${nextStatus.replace('_', ' ')}.`,
+        'success'
+      );
+      await loadAll();
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Failed to update support ticket.',
+        'error'
+      );
+    } finally {
+      setReplyingFeedbackId(null);
+    }
+  };
+
   if (!hasAccess) {
     return (
       <div className="flex h-full flex-col items-center justify-center bg-[var(--cf-canvas)] p-8 text-center">
@@ -239,11 +298,11 @@ export const ModerationPane: React.FC<ModerationPaneProps> = ({
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-[var(--cf-border)] bg-[var(--cf-surface)] px-5 py-2.5">
+      <div className="flex items-center gap-2 overflow-x-auto border-b border-[var(--cf-border)] bg-[var(--cf-surface)] px-4 sm:px-5 py-2.5">
         <button
           type="button"
           onClick={() => setTab('reports')}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
             tab === 'reports'
               ? 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
               : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface-hover)]'
@@ -255,7 +314,7 @@ export const ModerationPane: React.FC<ModerationPaneProps> = ({
         <button
           type="button"
           onClick={() => setTab('appeals')}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
             tab === 'appeals'
               ? 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
               : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface-hover)]'
@@ -264,10 +323,28 @@ export const ModerationPane: React.FC<ModerationPaneProps> = ({
           <Scale className="h-3.5 w-3.5" />
           <span>Appeals ({appeals.filter((a) => a.status === 'pending').length})</span>
         </button>
+        {isPlatformMod && (
+          <button
+            type="button"
+            onClick={() => setTab('feedback')}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+              tab === 'feedback'
+                ? 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface-hover)]'
+            }`}
+          >
+            <LifeBuoy className="h-3.5 w-3.5" />
+            <span>
+              Feedback &amp; Support (
+              {feedbackItems.filter((f) => f.status === 'open' || f.status === 'in_progress').length}
+              )
+            </span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setTab('audit')}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
             tab === 'audit'
               ? 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
               : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface-hover)]'
@@ -548,6 +625,172 @@ export const ModerationPane: React.FC<ModerationPaneProps> = ({
                   )}
                 </div>
               ))
+            )}
+          </div>
+        ) : tab === 'feedback' && isPlatformMod ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-3">
+              <Filter className="h-4 w-4 text-[var(--cf-muted)]" />
+              <select
+                value={feedbackStatusFilter}
+                onChange={(e) => setFeedbackStatusFilter(e.target.value)}
+                aria-label="Filter support tickets by status"
+                className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs"
+              >
+                <option value="all">All statuses</option>
+                <option value="open">Open</option>
+                <option value="in_progress">In progress</option>
+                <option value="resolved">Resolved</option>
+                <option value="closed">Closed</option>
+              </select>
+              <select
+                value={feedbackCategoryFilter}
+                onChange={(e) => setFeedbackCategoryFilter(e.target.value)}
+                aria-label="Filter support tickets by category"
+                className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs"
+              >
+                <option value="all">All categories</option>
+                <option value="help">Help / Support</option>
+                <option value="feedback">Feedback</option>
+                <option value="bug">Bug Report</option>
+                <option value="feature">Feature Idea</option>
+              </select>
+            </div>
+
+            {feedbackMissingTable ? (
+              <div className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-5 text-sm text-[var(--cf-muted)]">
+                Run migration{' '}
+                <code className="font-mono">006_user_feedback_and_support.sql</code> in
+                Supabase to activate the Feedback &amp; Support inbox.
+              </div>
+            ) : loading ? (
+              <div className="space-y-2.5">
+                {[0, 1, 2].map((i) => (
+                  <div
+                    key={i}
+                    className="h-28 animate-pulse rounded-xl bg-[var(--cf-surface)]"
+                  />
+                ))}
+              </div>
+            ) : feedbackItems.length === 0 ? (
+              <div className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-10 text-center text-sm text-[var(--cf-muted)]">
+                No user feedback or help requests match your current filter.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {feedbackItems.map((ticket) => {
+                  const selectedStatus =
+                    feedbackStatuses[ticket.id] ??
+                    (ticket.status === 'open' ? 'resolved' : ticket.status);
+                  const replyDraft = feedbackReplies[ticket.id] ?? '';
+                  return (
+                    <div
+                      key={ticket.id}
+                      className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-full bg-[var(--cf-canvas)] border border-[var(--cf-border)] px-2 py-0.5 text-[10px] font-semibold uppercase text-[var(--cf-accent)]">
+                              {ticket.category}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                                ticket.status === 'resolved' || ticket.status === 'closed'
+                                  ? 'bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]'
+                                  : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                              }`}
+                            >
+                              {ticket.status.replace('_', ' ')}
+                            </span>
+                            <span className="text-xs font-semibold text-[var(--cf-ink)]">
+                              {ticket.author?.full_name || 'User'}
+                              {ticket.author?.username ? ` (@${ticket.author.username})` : ''}
+                            </span>
+                          </div>
+                          {ticket.subject && (
+                            <p className="text-sm font-semibold text-[var(--cf-ink)]">
+                              {ticket.subject}
+                            </p>
+                          )}
+                        </div>
+                        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--cf-muted)]">
+                          <Clock className="h-3 w-3" />
+                          {formatConversationDate(ticket.created_at)}
+                        </span>
+                      </div>
+
+                      <p className="whitespace-pre-wrap break-words rounded-lg bg-[var(--cf-canvas)] px-3 py-2.5 text-xs leading-relaxed text-[var(--cf-ink)]">
+                        {ticket.message}
+                      </p>
+
+                      {ticket.admin_reply && (
+                        <div className="rounded-lg border border-[var(--cf-accent)]/30 bg-[var(--cf-accent)]/8 px-3 py-2 text-xs space-y-0.5">
+                          <p className="text-[11px] font-semibold text-[var(--cf-accent)]">
+                            Previous reply
+                            {ticket.responder?.full_name
+                              ? ` by ${ticket.responder.full_name}`
+                              : ''}
+                            {ticket.replied_at
+                              ? ` · ${formatConversationDate(ticket.replied_at)}`
+                              : ''}
+                          </p>
+                          <p className="text-[var(--cf-ink)]">{ticket.admin_reply}</p>
+                        </div>
+                      )}
+
+                      <div className="space-y-2 border-t border-[var(--cf-border)] pt-3">
+                        <textarea
+                          rows={2}
+                          value={replyDraft}
+                          onChange={(e) =>
+                            setFeedbackReplies((prev) => ({
+                              ...prev,
+                              [ticket.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Write a reply to notify the user..."
+                          className="w-full resize-none rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none"
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <select
+                            value={selectedStatus}
+                            onChange={(e) =>
+                              setFeedbackStatuses((prev) => ({
+                                ...prev,
+                                [ticket.id]: e.target.value as FeedbackStatus,
+                              }))
+                            }
+                            aria-label="Update ticket status"
+                            className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-1.5 text-xs"
+                          >
+                            <option value="open">Status: Open</option>
+                            <option value="in_progress">Status: In progress</option>
+                            <option value="resolved">Status: Resolved</option>
+                            <option value="closed">Status: Closed</option>
+                          </select>
+
+                          <button
+                            type="button"
+                            disabled={replyingFeedbackId === ticket.id}
+                            onClick={() => void handleRespondToFeedback(ticket)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--cf-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] disabled:opacity-50"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            <span>
+                              {replyingFeedbackId === ticket.id
+                                ? 'Saving...'
+                                : replyDraft.trim()
+                                  ? 'Send Reply & Save'
+                                  : 'Update Status'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
         ) : (

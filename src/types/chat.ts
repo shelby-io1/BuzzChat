@@ -324,7 +324,9 @@ export type NotificationType =
   | 'status_interaction'
   | 'event_invite'
   | 'moderation_warning'
-  | 'security_alert';
+  | 'security_alert'
+  | 'support_feedback'
+  | 'support_reply';
 
 export interface AppNotification {
   id: string;
@@ -456,6 +458,25 @@ export interface ModerationAppeal {
   reviewer_response: string | null;
   decided_at: string | null;
   created_at: string;
+}
+
+export type FeedbackCategory = 'feedback' | 'bug' | 'feature' | 'help';
+export type FeedbackStatus = 'open' | 'in_progress' | 'resolved' | 'closed';
+
+export interface UserFeedback {
+  id: string;
+  user_id: string;
+  category: FeedbackCategory;
+  subject: string;
+  message: string;
+  status: FeedbackStatus;
+  admin_reply: string | null;
+  replied_by: string | null;
+  replied_at: string | null;
+  created_at: string;
+  updated_at: string;
+  author?: Pick<Profile, 'id' | 'full_name' | 'username' | 'avatar_url'> | null;
+  responder?: Pick<Profile, 'id' | 'full_name' | 'username'> | null;
 }
 
 export type RailTab = 'chats' | 'buzz' | 'calls' | 'search' | 'profile' | 'moderation';

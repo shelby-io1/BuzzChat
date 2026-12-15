@@ -38,7 +38,9 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useToast } from '../../contexts/ToastContext';
 import { authService } from '../../services/authService';
+import { feedbackService } from '../../services/feedbackService';
 import { sessionService } from '../../services/sessionService';
+import { formatConversationDate } from '../../utils/formatters';
 import { Avatar } from '../ui/Avatar';
 import { BuzzChatMark } from '../ui/BuzzChatLogo';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
@@ -53,10 +55,12 @@ import {
 } from '../../utils/anonymousHelpers';
 import type {
   CustomThemeConfig,
+  FeedbackCategory,
   PrivacyScope,
   StatusAudience,
   ThemePreference,
   UserBlock,
+  UserFeedback,
 } from '../../types/chat';
 
 type SettingsSection =
@@ -70,17 +74,8 @@ type SettingsSection =
   | 'invite';
 
 type ChatFontSize = 'small' | 'default' | 'large';
-type FeedbackCategory = 'feedback' | 'bug' | 'feature';
-
-interface FeedbackEntry {
-  id: string;
-  category: FeedbackCategory;
-  message: string;
-  createdAt: string;
-}
 
 const FONT_SIZE_KEY = 'buzzchat_msg_font_size';
-const FEEDBACK_HISTORY_KEY = 'buzzchat_feedback_history';
 
 const FONT_SIZE_PX: Record<ChatFontSize, string> = {
   small: '13px',
@@ -119,17 +114,6 @@ function readSavedFontSize(): ChatFontSize {
     // Ignore storage errors
   }
   return 'default';
-}
-
-function readFeedbackHistory(): FeedbackEntry[] {
-  try {
-    const raw = localStorage.getItem(FEEDBACK_HISTORY_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as FeedbackEntry[]).slice(0, 5) : [];
-  } catch {
-    return [];
-  }
 }
 
 function playPreviewChime() {
@@ -241,13 +225,16 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
       : 'unsupported'
   );
 
-  // Help & Feedback state
+  // Help & Feedback state (persisted in Supabase public.user_feedback)
   const [openFaqId, setOpenFaqId] = useState<string | null>(HELP_FAQS[0].id);
   const [feedbackCategory, setFeedbackCategory] =
-    useState<FeedbackCategory>('feedback');
+    useState<FeedbackCategory>('help');
+  const [feedbackSubject, setFeedbackSubject] = useState('');
   const [feedbackText, setFeedbackText] = useState('');
-  const [feedbackHistory, setFeedbackHistory] =
-    useState<FeedbackEntry[]>(readFeedbackHistory);
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
+  const [loadingFeedback, setLoadingFeedback] = useState(false);
+  const [feedbackMissingTable, setFeedbackMissingTable] = useState(false);
+  const [feedbackHistory, setFeedbackHistory] = useState<UserFeedback[]>([]);
 
   // Anonymous Status Secret Identity state
   const [secretName, setSecretName] = useState(
@@ -701,28 +688,69 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
     }
   };
 
-  const handleSubmitFeedback = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (activeSection !== 'help' || !user?.id) return;
+    let active = true;
+    setLoadingFeedback(true);
+    feedbackService
+      .listMyFeedback(user.id)
+      .then((res) => {
+        if (!active) return;
+        setFeedbackHistory(res.items);
+        setFeedbackMissingTable(res.missingTable);
+      })
+      .catch((err) => {
+        console.error('Failed to load feedback history:', err);
+      })
+      .finally(() => {
+        if (active) setLoadingFeedback(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeSection, user?.id]);
+
+  const handleSubmitFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = feedbackText.trim();
     if (trimmed.length < 4) {
       showToast('Please write a few words before sending.', 'error');
       return;
     }
-    const entry: FeedbackEntry = {
-      id: `${Date.now()}`,
-      category: feedbackCategory,
-      message: trimmed,
-      createdAt: new Date().toISOString(),
-    };
-    const next = [entry, ...feedbackHistory].slice(0, 5);
-    setFeedbackHistory(next);
+    if (!user?.id) return;
+    setSubmittingFeedback(true);
     try {
-      localStorage.setItem(FEEDBACK_HISTORY_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage errors
+      await feedbackService.submitFeedback({
+        category: feedbackCategory,
+        subject: feedbackSubject,
+        message: trimmed,
+      });
+      setFeedbackSubject('');
+      setFeedbackText('');
+      const res = await feedbackService.listMyFeedback(user.id);
+      setFeedbackHistory(res.items);
+      setFeedbackMissingTable(res.missingTable);
+      showToast(
+        'Sent to BuzzChat Support! You will be notified when an admin replies.',
+        'success'
+      );
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      if (code === '42P01' || code === 'PGRST205' || code === 'PGRST202' || code === '42883') {
+        setFeedbackMissingTable(true);
+        showToast(
+          'Support inbox migration (006) has not been applied on Supabase yet.',
+          'error'
+        );
+      } else {
+        showToast(
+          err instanceof Error ? err.message : 'Unable to send message right now.',
+          'error'
+        );
+      }
+    } finally {
+      setSubmittingFeedback(false);
     }
-    setFeedbackText('');
-    showToast('Thanks! Your note has been recorded.', 'success');
   };
 
   const handleCopyInvite = async (value: string, kind: 'link' | 'handle') => {
@@ -2052,13 +2080,26 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
               </section>
 
               <section className="p-4 space-y-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
-                  Send Feedback
-                </p>
-                <form onSubmit={handleSubmitFeedback} className="space-y-2.5">
-                  <div className="grid grid-cols-3 gap-1.5">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                    Contact Support &amp; Feedback
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[var(--cf-muted)]">
+                    Messages go directly to BuzzChat admins. Replies appear below and in your notifications.
+                  </p>
+                </div>
+
+                {feedbackMissingTable && (
+                  <div className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-[11px] text-[var(--cf-muted)]">
+                    Run migration <code className="font-mono">006_user_feedback_and_support.sql</code> in Supabase to enable live support &amp; feedback delivery.
+                  </div>
+                )}
+
+                <form onSubmit={(e) => void handleSubmitFeedback(e)} className="space-y-2.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                     {(
                       [
+                        { id: 'help', label: 'Help / Support' },
                         { id: 'feedback', label: 'Feedback' },
                         { id: 'bug', label: 'Bug Report' },
                         { id: 'feature', label: 'Feature Idea' },
@@ -2082,48 +2123,95 @@ export const SettingsPane: React.FC<SettingsPaneProps> = ({
                     })}
                   </div>
 
+                  <input
+                    type="text"
+                    maxLength={140}
+                    value={feedbackSubject}
+                    onChange={(e) => setFeedbackSubject(e.target.value)}
+                    placeholder="Subject (optional)..."
+                    className="w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none"
+                  />
+
                   <textarea
                     rows={3}
-                    maxLength={600}
+                    maxLength={2000}
                     value={feedbackText}
                     onChange={(e) => setFeedbackText(e.target.value)}
-                    placeholder="Share a suggestion, report an issue, or tell us what you love about BuzzChat..."
+                    placeholder="Describe your question, report an issue, or share feedback with the BuzzChat team..."
                     className="w-full resize-none rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none"
                   />
 
                   <button
                     type="submit"
-                    disabled={!feedbackText.trim()}
+                    disabled={submittingFeedback || !feedbackText.trim()}
                     className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--cf-accent)] px-3 py-2 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] transition-colors disabled:opacity-50"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    <span>Submit Feedback</span>
+                    <span>{submittingFeedback ? 'Sending...' : 'Send to BuzzChat Support'}</span>
                   </button>
                 </form>
 
-                {feedbackHistory.length > 0 && (
-                  <div className="space-y-1.5 pt-1">
-                    <p className="text-[11px] font-medium text-[var(--cf-muted)]">
-                      Recent notes
+                {loadingFeedback ? (
+                  <p className="text-[11px] text-[var(--cf-muted)]">Loading your submissions...</p>
+                ) : feedbackHistory.length > 0 ? (
+                  <div className="space-y-2 pt-1">
+                    <p className="text-[11px] font-semibold text-[var(--cf-muted)]">
+                      My Submissions ({feedbackHistory.length})
                     </p>
                     {feedbackHistory.map((item) => (
                       <div
                         key={item.id}
-                        className="flex items-start gap-2 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2.5 py-2 text-[11px]"
+                        className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-3 text-xs space-y-1.5"
                       >
-                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--cf-accent)]" />
-                        <div className="min-w-0 flex-1">
-                          <span className="font-semibold capitalize text-[var(--cf-ink)]">
-                            {item.category}
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5">
+                            <span className="rounded-full bg-[var(--cf-surface)] px-2 py-0.5 text-[10px] font-semibold capitalize text-[var(--cf-ink)]">
+                              {item.category}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                                item.status === 'resolved' || item.status === 'closed'
+                                  ? 'bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]'
+                                  : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                              }`}
+                            >
+                              {item.status.replace('_', ' ')}
+                            </span>
+                          </div>
+                          <span className="tabular-nums text-[10px] text-[var(--cf-muted)]">
+                            {formatConversationDate(item.created_at)}
                           </span>
-                          <p className="mt-0.5 break-words text-[var(--cf-muted)]">
-                            {item.message}
-                          </p>
                         </div>
+
+                        {item.subject && (
+                          <p className="font-semibold text-[var(--cf-ink)]">{item.subject}</p>
+                        )}
+                        <p className="break-words text-[11.5px] leading-relaxed text-[var(--cf-muted)]">
+                          {item.message}
+                        </p>
+
+                        {item.admin_reply && (
+                          <div className="mt-2 rounded-lg border border-[var(--cf-accent)]/30 bg-[var(--cf-accent)]/8 p-2.5 space-y-1">
+                            <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold text-[var(--cf-accent)]">
+                              <span className="inline-flex items-center gap-1">
+                                <CheckCircle2 className="h-3 w-3" />
+                                <span>BuzzChat Support Reply</span>
+                              </span>
+                              {item.replied_at && (
+                                <span className="tabular-nums font-normal text-[var(--cf-muted)]">
+                                  {formatConversationDate(item.replied_at)}
+                                </span>
+                              )}
+                            </div>
+                            <p className="break-words text-[11.5px] leading-relaxed text-[var(--cf-ink)]">
+                              {item.admin_reply}
+                            </p>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
-                )}
+                ) : null}
               </section>
 
               <section className="p-4">
