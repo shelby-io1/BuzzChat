@@ -538,4 +538,55 @@ export interface BuzzEvent {
   rsvps: EventRsvp[];
 }
 
+export type RoomType = 'voice' | 'video';
+export type RoomVisibility = 'public' | 'private' | 'community';
+export type RoomStatus = 'scheduled' | 'live' | 'ended';
+export type RoomRole = 'host' | 'moderator' | 'speaker' | 'listener';
+
+export interface RoomParticipant {
+  room_id: string;
+  user_id: string;
+  role: RoomRole;
+  is_muted: boolean;
+  hand_raised: boolean;
+  hand_raised_at: string | null;
+  is_kicked: boolean;
+  joined_at: string;
+  left_at: string | null;
+  profile?: Pick<Profile, 'id' | 'full_name' | 'username' | 'avatar_url'>;
+}
+
+export interface RoomMessage {
+  id: string;
+  room_id: string;
+  sender_id: string;
+  content: string;
+  deleted_at: string | null;
+  created_at: string;
+  sender?: Pick<Profile, 'id' | 'full_name' | 'username' | 'avatar_url'>;
+}
+
+export interface BuzzRoom {
+  id: string;
+  host_id: string;
+  community_id: string | null;
+  event_id: string | null;
+  title: string;
+  topic: string;
+  room_type: RoomType;
+  visibility: RoomVisibility;
+  status: RoomStatus;
+  scheduled_for: string | null;
+  recurrence: EventRecurrence;
+  max_participants: number;
+  livekit_room_name: string;
+  started_at: string | null;
+  ended_at: string | null;
+  created_at: string;
+  updated_at: string;
+  host?: Pick<Profile, 'id' | 'full_name' | 'username' | 'avatar_url'> | null;
+  community?: { id: string; name: string } | null;
+  participants: RoomParticipant[];
+}
+
 export type RailTab = 'chats' | 'hub' | 'buzz' | 'calls' | 'profile' | 'moderation';

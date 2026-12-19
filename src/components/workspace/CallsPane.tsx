@@ -5,15 +5,17 @@ import {
   Clock,
   Info,
   MessageSquare,
+  Mic,
   Pencil,
   Phone,
   PhoneIncoming,
   PhoneMissed,
   PhoneOutgoing,
   Plus,
+  Radio,
   Search,
-  Star,
   Trash2,
+  Users,
   Video,
   X,
 } from 'lucide-react';
@@ -29,7 +31,7 @@ import {
   type ParsedCallLog,
 } from '../../utils/callHelpers';
 import { getConversationDisplay } from '../../utils/conversationHelpers';
-import type { Contact, Conversation, Message } from '../../types/chat';
+import type { BuzzRoom, Contact, Conversation, Message } from '../../types/chat';
 
 interface ScheduledCall {
   id: string;
@@ -52,6 +54,11 @@ interface ParsedCallEntry {
 interface CallsPaneProps {
   currentUserId: string;
   conversations: Conversation[];
+  rooms: BuzzRoom[];
+  roomsMissingTable: boolean;
+  loadingRooms: boolean;
+  activeRoomId: string | null;
+  initialShowRooms?: boolean;
   contactsMap: Map<string, Contact>;
   onlineUserIds: Set<string>;
   inCall: boolean;
@@ -59,6 +66,8 @@ interface CallsPaneProps {
     conversation: Conversation;
     callType: 'audio' | 'video';
   }) => void;
+  onJoinRoom: (roomId: string) => Promise<void>;
+  onOpenCreateRoom: () => void;
   onSendScheduledInvite?: (params: {
     conversationId: string;
     title: string;
@@ -105,10 +114,17 @@ function formatExactDateTime(iso: string): string {
 export const CallsPane: React.FC<CallsPaneProps> = ({
   currentUserId,
   conversations,
+  rooms,
+  roomsMissingTable,
+  loadingRooms,
+  activeRoomId,
+  initialShowRooms = false,
   contactsMap,
   onlineUserIds,
   inCall,
   onStartCall,
+  onJoinRoom,
+  onOpenCreateRoom,
   onSendScheduledInvite,
   onOpenConversation,
 }) => {
@@ -121,8 +137,16 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
   // Quick Action States
   const [addCallOpen, setAddCallOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
-  const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
+  const [roomsViewOpen, setRoomsViewOpen] = useState(initialShowRooms);
+  const [joiningRoomId, setJoiningRoomId] = useState<string | null>(null);
   const [editMode, setEditMode] = useState(false);
+
+  useEffect(() => {
+    if (initialShowRooms) {
+      setRoomsViewOpen(true);
+      setAddCallOpen(false);
+    }
+  }, [initialShowRooms]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deletingLogs, setDeletingLogs] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
@@ -259,9 +283,6 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
       })
       .filter((item): item is ParsedCallEntry => item !== null)
       .filter((item) => {
-        if (showFavoritesOnly && !item.display.myMembership?.is_favorite) {
-          return false;
-        }
         if (!normalizedSearch) return true;
         return (
           item.display.title.toLowerCase().includes(normalizedSearch) ||
@@ -275,9 +296,31 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
     conversationMap,
     currentUserId,
     contactsMap,
-    showFavoritesOnly,
     normalizedSearch,
   ]);
+
+  const liveRoomsCount = useMemo(
+    () => rooms.filter((r) => r.status === 'live').length,
+    [rooms]
+  );
+
+  const filteredRooms = useMemo(() => {
+    const q = normalizedSearch;
+    return rooms
+      .filter((r) => {
+        if (!q) return true;
+        return (
+          r.title.toLowerCase().includes(q) ||
+          r.topic.toLowerCase().includes(q) ||
+          (r.community?.name ?? '').toLowerCase().includes(q) ||
+          (r.host?.full_name ?? '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (a.status !== b.status) return a.status === 'live' ? -1 : 1;
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      });
+  }, [rooms, normalizedSearch]);
 
   const filteredScheduledCalls = useMemo(() => {
     return scheduledCalls
@@ -469,12 +512,13 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
           )}
         </div>
 
-        {/* 4 Action Buttons: Add · Schedule · Favourites · Edit */}
+        {/* 4 Action Buttons: Add · Schedule · Rooms · Edit */}
         <div className="grid grid-cols-4 gap-2">
           <button
             type="button"
             onClick={() => {
               setAddCallOpen((prev) => !prev);
+              setRoomsViewOpen(false);
               setEditMode(false);
             }}
             className={`flex flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[11px] font-medium transition-colors ${
@@ -499,21 +543,27 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
           <button
             type="button"
             onClick={() => {
-              setShowFavoritesOnly((prev) => !prev);
+              setRoomsViewOpen((prev) => !prev);
               setAddCallOpen(false);
+              setEditMode(false);
             }}
-            className={`flex flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[11px] font-medium transition-colors ${
-              showFavoritesOnly
+            className={`relative flex flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[11px] font-medium transition-colors ${
+              roomsViewOpen
                 ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
                 : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]'
             }`}
           >
-            <Star
-              className={`h-4 w-4 ${
-                showFavoritesOnly ? 'fill-current' : 'text-amber-500'
-              }`}
-            />
-            <span>Favourites</span>
+            <span className="relative">
+              <Radio
+                className={`h-4 w-4 ${
+                  roomsViewOpen ? '' : 'text-[var(--cf-accent)]'
+                }`}
+              />
+              {liveRoomsCount > 0 && (
+                <span className="absolute -right-1.5 -top-1 h-2 w-2 rounded-full bg-red-500 ring-2 ring-[var(--cf-canvas)]" />
+              )}
+            </span>
+            <span>Rooms</span>
           </button>
 
           <button
@@ -524,6 +574,7 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
                 return !prev;
               });
               setAddCallOpen(false);
+              setRoomsViewOpen(false);
             }}
             className={`flex flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[11px] font-medium transition-colors ${
               editMode
@@ -577,8 +628,140 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
         )}
       </div>
 
-      {/* Add / Start a Call View (replaces call logs while open) */}
-      {addCallOpen ? (
+      {/* Buzz Rooms View (when Rooms button is active) */}
+      {roomsViewOpen ? (
+        <div className="flex flex-1 flex-col overflow-hidden bg-[var(--cf-surface)]">
+          <div className="flex shrink-0 items-center justify-between border-b border-[var(--cf-border)] px-4 py-2.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+              Buzz Rooms ({filteredRooms.length})
+            </p>
+            <button
+              type="button"
+              onClick={onOpenCreateRoom}
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--cf-accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)]"
+            >
+              <Plus className="h-3 w-3" />
+              <span>Start Room</span>
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+            {roomsMissingTable ? (
+              <div className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-4 text-xs leading-relaxed text-[var(--cf-muted)]">
+                Run migration <code className="font-mono">008_buzz_rooms.sql</code> in Supabase
+                SQL Editor to activate live Buzz Rooms.
+              </div>
+            ) : loadingRooms ? (
+              <div className="space-y-2">
+                {[0, 1, 2].map((i) => (
+                  <div
+                    key={i}
+                    className="h-24 animate-pulse rounded-xl bg-[var(--cf-canvas)]"
+                  />
+                ))}
+              </div>
+            ) : filteredRooms.length === 0 ? (
+              <EmptyState
+                icon={Radio}
+                title="No live or scheduled rooms"
+                description="Start an instant voice stage or video room and invite friends or your community."
+                actionLabel="Start a Room"
+                onAction={onOpenCreateRoom}
+              />
+            ) : (
+              filteredRooms.map((rm) => {
+                const activeCount = rm.participants.filter(
+                  (p) => !p.left_at && !p.is_kicked
+                ).length;
+                const isLive = rm.status === 'live';
+                const isMine = rm.host_id === currentUserId;
+                const isActive = rm.id === activeRoomId;
+
+                return (
+                  <div
+                    key={rm.id}
+                    className={`rounded-xl border p-3.5 space-y-2 transition-colors ${
+                      isActive
+                        ? 'border-[var(--cf-accent)] bg-[var(--cf-canvas)] ring-1 ring-[var(--cf-accent)]/40'
+                        : 'border-[var(--cf-border)] bg-[var(--cf-canvas)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                      {isLive ? (
+                        <span className="inline-flex items-center gap-1 font-bold text-red-600 dark:text-red-400">
+                          <span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse" />
+                          LIVE · {rm.room_type === 'video' ? 'Video' : 'Voice'}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 font-medium text-[var(--cf-muted)]">
+                          <Clock className="h-3 w-3" />
+                          {rm.scheduled_for
+                            ? formatScheduledLabel(rm.scheduled_for)
+                            : 'Scheduled'}
+                        </span>
+                      )}
+                      {rm.community?.name && (
+                        <span className="truncate text-[var(--cf-muted)]">
+                          {rm.community.name}
+                        </span>
+                      )}
+                    </div>
+
+                    <div>
+                      <p className="text-sm font-semibold text-[var(--cf-ink)]">
+                        {rm.title}
+                      </p>
+                      {rm.topic && (
+                        <p className="mt-0.5 line-clamp-2 text-xs text-[var(--cf-muted)]">
+                          {rm.topic}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-1.5 text-[11px] text-[var(--cf-muted)]">
+                        {rm.room_type === 'video' ? (
+                          <Video className="h-3.5 w-3.5 text-[var(--cf-accent)]" />
+                        ) : (
+                          <Mic className="h-3.5 w-3.5 text-[var(--cf-accent)]" />
+                        )}
+                        <Users className="h-3.5 w-3.5" />
+                        <span className="tabular-nums">
+                          {isLive ? `${activeCount} in room` : `Host: ${rm.host?.full_name || 'Member'}`}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={joiningRoomId === rm.id || (!isLive && !isMine)}
+                        onClick={async () => {
+                          setJoiningRoomId(rm.id);
+                          try {
+                            await onJoinRoom(rm.id);
+                          } finally {
+                            setJoiningRoomId(null);
+                          }
+                        }}
+                        className="rounded-lg bg-[var(--cf-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] disabled:opacity-45"
+                      >
+                        {joiningRoomId === rm.id
+                          ? 'Joining...'
+                          : isActive
+                            ? 'Open Stage'
+                            : isLive
+                              ? 'Join'
+                              : isMine
+                                ? 'Start Now'
+                                : 'Scheduled'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      ) : addCallOpen ? (
         <div className="flex flex-1 flex-col overflow-hidden bg-[var(--cf-surface)]">
           <div className="flex shrink-0 items-center justify-between border-b border-[var(--cf-border)] px-4 py-2.5">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
@@ -677,70 +860,6 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
       ) : (
       /* Main Scrollable Calls Body */
       <div className="flex-1 overflow-y-auto">
-        {/* Favourites Quick Call Strip (when Favourites button is active) */}
-        {showFavoritesOnly && (
-          <section className="border-b border-[var(--cf-border)] bg-[var(--cf-canvas)]/50 p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
-                <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                <span>Favourite Contacts ({favoriteChats.length})</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowFavoritesOnly(false)}
-                className="text-[11px] font-medium text-[var(--cf-accent)] hover:underline"
-              >
-                Show all
-              </button>
-            </div>
-            {favoriteChats.length === 0 ? (
-              <p className="text-xs text-[var(--cf-muted)]">
-                No favourite chats yet. Open any chat’s 3-dot menu and tap &ldquo;Add to favourites&rdquo;.
-              </p>
-            ) : (
-              <div className="divide-y divide-[var(--cf-border)]/60 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)]">
-                {favoriteChats.map(({ conversation, display }) => (
-                  <div
-                    key={conversation.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <Avatar
-                        name={display.title}
-                        src={display.avatarUrl}
-                        size="xs"
-                        isGroup={display.isGroup}
-                      />
-                      <span className="truncate text-xs font-semibold text-[var(--cf-ink)]">
-                        {display.title}
-                      </span>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={inCall}
-                        onClick={() => onStartCall({ conversation, callType: 'audio' })}
-                        aria-label={`Voice call ${display.title}`}
-                        className="rounded-lg p-1.5 text-[var(--cf-accent)] hover:bg-[var(--cf-surface)] disabled:opacity-40"
-                      >
-                        <Phone className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={inCall}
-                        onClick={() => onStartCall({ conversation, callType: 'video' })}
-                        aria-label={`Video call ${display.title}`}
-                        className="rounded-lg p-1.5 text-[var(--cf-accent)] hover:bg-[var(--cf-surface)] disabled:opacity-40"
-                      >
-                        <Video className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
 
         {/* Upcoming Scheduled Calls */}
         {filteredScheduledCalls.length > 0 && (
@@ -824,13 +943,7 @@ export const CallsPane: React.FC<CallsPaneProps> = ({
         ) : parsedEntries.length === 0 ? (
           <EmptyState
             icon={Phone}
-            title={
-              normalizedSearch
-                ? 'No matching calls'
-                : showFavoritesOnly
-                  ? 'No recent calls with favourites'
-                  : 'No recent calls'
-            }
+            title={normalizedSearch ? 'No matching calls' : 'No recent calls'}
             description={
               normalizedSearch
                 ? `No calls matched "${searchQuery.trim()}".`

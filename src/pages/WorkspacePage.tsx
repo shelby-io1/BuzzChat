@@ -12,6 +12,7 @@ import { contactService } from '../services/contactService';
 import { conversationService } from '../services/conversationService';
 import { eventService } from '../services/eventService';
 import { messageService } from '../services/messageService';
+import { roomService } from '../services/roomService';
 import {
   isWithinDndWindow,
   notificationService,
@@ -24,6 +25,7 @@ import {
 } from '../components/workspace/ConversationListPane';
 import { HubPane, type HubFilter } from '../components/workspace/HubPane';
 import { EventDetailPanel } from '../components/workspace/EventDetailPanel';
+import { RoomStagePanel } from '../components/workspace/RoomStagePanel';
 import { CallsPane } from '../components/workspace/CallsPane';
 import { BuzzPane } from '../components/workspace/BuzzPane';
 import { SearchPane } from '../components/workspace/SearchPane';
@@ -36,6 +38,7 @@ import { ChatListsModal } from '../components/modals/ChatListsModal';
 import { ChatLockPinModal } from '../components/modals/ChatLockPinModal';
 import { CreateCommunityModal } from '../components/modals/CreateCommunityModal';
 import { CreateBuzzEventModal } from '../components/modals/CreateBuzzEventModal';
+import { CreateRoomModal } from '../components/modals/CreateRoomModal';
 import { ForwardMessageModal } from '../components/modals/ForwardMessageModal';
 import { MediaLightbox } from '../components/modals/MediaLightbox';
 import { NewChatModal } from '../components/modals/NewChatModal';
@@ -58,6 +61,7 @@ import type {
   Attachment,
   BuzzEvent,
   BuzzPost,
+  BuzzRoom,
   ChatList,
   Community,
   Contact,
@@ -75,6 +79,8 @@ import type {
   Profile,
   RailTab,
   ReportTargetType,
+  RoomType,
+  RoomVisibility,
   UserBlock,
   UserStatus,
 } from '../types/chat';
@@ -115,6 +121,13 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     open: boolean;
     communityId: string | null;
   }>({ open: false, communityId: null });
+  const [rooms, setRooms] = useState<BuzzRoom[]>([]);
+  const [loadingRooms, setLoadingRooms] = useState(false);
+  const [roomsMissingTable, setRoomsMissingTable] = useState(false);
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const [roomStageVisible, setRoomStageVisible] = useState(false);
+  const [createRoomOpen, setCreateRoomOpen] = useState(false);
+  const [showRoomsInCalls, setShowRoomsInCalls] = useState(false);
   const [chatViewMode, setChatViewMode] = useState<ChatListViewMode>(
     initialShowArchived ? 'archived' : 'chats'
   );
@@ -270,6 +283,30 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     () => (activeEventId ? events.find((e) => e.id === activeEventId) ?? null : null),
     [events, activeEventId]
   );
+
+  const activeRoom = useMemo(
+    () => (activeRoomId ? rooms.find((r) => r.id === activeRoomId) ?? null : null),
+    [rooms, activeRoomId]
+  );
+
+  const loadRooms = useCallback(async () => {
+    if (!currentUserId) return;
+    setLoadingRooms(true);
+    try {
+      const res = await roomService.listRooms();
+      setRooms(res.rooms);
+      setRoomsMissingTable(res.missingTable);
+    } catch (err) {
+      console.error('Failed to load Buzz Rooms:', err);
+    } finally {
+      setLoadingRooms(false);
+    }
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    void loadRooms();
+  }, [currentUserId, loadRooms]);
 
   const loadEvents = useCallback(async () => {
     if (!currentUserId) return;
@@ -1405,6 +1442,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const handleSelectConversation = (conversationId: string, jumpId?: string) => {
     setInspectedProfile(null);
     setActiveEventId(null);
+    setRoomStageVisible(false);
     setFindPeopleOpen(false);
     if (jumpId) setJumpTargetMessageId(jumpId);
     const target = conversationsRef.current.find((c) => c.id === conversationId);
@@ -1509,6 +1547,102 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     setActiveEventId(eventId);
     navigate('/app/hub');
     showToast(`Event "${params.title}" created!`, 'success');
+  };
+
+  const handleCreateRoom = async (params: {
+    title: string;
+    topic: string;
+    roomType: RoomType;
+    visibility: RoomVisibility;
+    scheduledFor: string | null;
+    recurrence: EventRecurrence;
+    maxParticipants: number;
+    communityId: string | null;
+    inviteUserIds: string[];
+  }) => {
+    const roomId = await roomService.createRoom(params);
+    await loadRooms();
+    setActiveTab('calls');
+    setShowRoomsInCalls(true);
+    if (!params.scheduledFor) {
+      await roomService.joinRoom(roomId);
+      await loadRooms();
+      setActiveRoomId(roomId);
+      setRoomStageVisible(true);
+      setActiveEventId(null);
+      if (activeConversationId) navigate('/app/calls');
+      showToast(`Room "${params.title}" is now live!`, 'success');
+    } else {
+      showToast(`Room "${params.title}" scheduled!`, 'success');
+    }
+  };
+
+  const handleJoinRoom = async (roomId: string) => {
+    try {
+      await roomService.joinRoom(roomId);
+      await loadRooms();
+      setActiveRoomId(roomId);
+      setRoomStageVisible(true);
+      setActiveEventId(null);
+      setActiveTab('calls');
+      setShowRoomsInCalls(true);
+      if (activeConversationId) navigate('/app/calls');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to join room.',
+        'error'
+      );
+    }
+  };
+
+  const handleLeaveRoom = async () => {
+    if (!activeRoomId) return;
+    const leavingId = activeRoomId;
+    setActiveRoomId(null);
+    setRoomStageVisible(false);
+    try {
+      await roomService.leaveRoom(leavingId);
+      await loadRooms();
+    } catch (err) {
+      console.error('Error leaving room:', err);
+    }
+  };
+
+  const handleLaunchOrJoinEventRoom = async (ev: BuzzEvent) => {
+    if (ev.room_id) {
+      await handleJoinRoom(ev.room_id);
+      return;
+    }
+    const isEvHost =
+      ev.creator_id === currentUserId ||
+      ev.hosts.some((h) => h.user_id === currentUserId);
+    if (!isEvHost) {
+      setActiveEventId(null);
+      setActiveTab('calls');
+      setShowRoomsInCalls(true);
+      navigate('/app/calls');
+      showToast('The host has not launched the live room yet.', 'info');
+      return;
+    }
+    try {
+      const roomId = await roomService.createRoom({
+        title: ev.title,
+        topic: ev.description.slice(0, 200),
+        roomType: 'voice',
+        visibility: ev.visibility,
+        communityId: ev.community_id,
+        eventId: ev.id,
+        maxParticipants: Math.min(200, ev.capacity ?? 100),
+      });
+      await Promise.all([loadRooms(), loadEvents()]);
+      await handleJoinRoom(roomId);
+      showToast(`Live Room launched for "${ev.title}"!`, 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to launch room for this event.',
+        'error'
+      );
+    }
   };
 
   const handleUpdateAnonymousIdentity = async (params: {
@@ -2445,6 +2579,40 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         </div>
       )}
 
+      {/* Docked Live Buzz Room Mini-Bar (when user navigates away from Stage while still in a room) */}
+      {activeRoom && !roomStageVisible && (
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--cf-border)] bg-[var(--cf-rail)] px-4 py-2 text-xs text-[var(--cf-rail-ink)]">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+              LIVE
+            </span>
+            <span className="truncate font-semibold">{activeRoom.title}</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveEventId(null);
+                setRoomStageVisible(true);
+                setActiveTab('calls');
+                setShowRoomsInCalls(true);
+                if (activeConversationId) navigate('/app/calls');
+              }}
+              className="rounded-md bg-[var(--cf-accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--cf-accent-ink)]"
+            >
+              Return to Stage
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLeaveRoom()}
+              className="rounded-md border border-white/20 px-2.5 py-1 text-[11px] font-medium hover:bg-white/10"
+            >
+              Leave
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         {/* Far-Left Desktop Rail */}
         <div className="hidden md:flex">
@@ -2474,11 +2642,14 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   : 'Workspace sidebar'
           }
           className={`${
-            activeConversation || activeEvent
+            activeConversation || activeEvent || (activeRoom && roomStageVisible)
               ? 'hidden md:flex'
               : 'flex flex-1'
           } ${
-            (activeTab === 'buzz' || activeTab === 'moderation') && !activeConversation && !activeEvent
+            (activeTab === 'buzz' || activeTab === 'moderation') &&
+            !activeConversation &&
+            !activeEvent &&
+            !(activeRoom && roomStageVisible)
               ? 'w-full flex-1'
               : 'w-full md:flex-none md:w-80 lg:w-[340px] shrink-0 md:border-r border-[var(--cf-border)]'
           } flex-col min-h-0`}
@@ -2622,10 +2793,17 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               <CallsPane
                 currentUserId={currentUserId}
                 conversations={conversations}
+                rooms={rooms}
+                roomsMissingTable={roomsMissingTable}
+                loadingRooms={loadingRooms}
+                activeRoomId={activeRoomId}
+                initialShowRooms={showRoomsInCalls}
                 contactsMap={contactsMap}
                 onlineUserIds={onlineUserIds}
                 inCall={Boolean(callSession)}
                 onOpenConversation={handleSelectConversation}
+                onJoinRoom={handleJoinRoom}
+                onOpenCreateRoom={() => setCreateRoomOpen(true)}
                 onStartCall={({ conversation, callType }) => {
                   const disp = getConversationDisplay(
                     conversation,
@@ -2741,10 +2919,10 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           </div>
         </aside>
 
-        {/* Center Conversation or Event Panel */}
+        {/* Center Conversation, Event, or Live Room Stage Panel */}
         <main
           className={`${
-            activeConversation || activeEvent
+            activeConversation || activeEvent || (activeRoom && roomStageVisible)
               ? 'flex'
               : activeTab === 'buzz' || activeTab === 'moderation'
                 ? 'hidden'
@@ -2871,6 +3049,22 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               }}
               onStartCall={handleStartActiveCall}
             />
+          ) : activeRoom && roomStageVisible ? (
+            <RoomStagePanel
+              room={activeRoom}
+              currentUserId={currentUserId}
+              onBackMobile={() => setRoomStageVisible(false)}
+              onLeaveRoom={handleLeaveRoom}
+              onRefreshRooms={loadRooms}
+              onReportParticipant={(uid, label) =>
+                setReportModalState({
+                  open: true,
+                  targetType: 'account',
+                  targetId: uid,
+                  targetLabel: label,
+                })
+              }
+            />
           ) : activeEvent ? (
             <EventDetailPanel
               event={activeEvent}
@@ -2878,11 +3072,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               contacts={contacts}
               onBackMobile={() => setActiveEventId(null)}
               onRefreshEvents={loadEvents}
-              onOpenRoomsTab={() => {
-                setActiveEventId(null);
-                setActiveTab('calls');
-                navigate('/app/calls');
-              }}
+              onLaunchOrJoinRoom={handleLaunchOrJoinEventRoom}
             />
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
@@ -3233,6 +3423,14 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         defaultCommunityId={createEventModal.communityId}
         onClose={() => setCreateEventModal({ open: false, communityId: null })}
         onCreate={handleCreateEvent}
+      />
+
+      <CreateRoomModal
+        open={createRoomOpen}
+        communities={communities}
+        contacts={contacts}
+        onClose={() => setCreateRoomOpen(false)}
+        onCreate={handleCreateRoom}
       />
 
       {reportModalState && (

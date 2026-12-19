@@ -33,7 +33,7 @@ interface EventDetailPanelProps {
   contacts: Contact[];
   onBackMobile: () => void;
   onRefreshEvents: () => Promise<void>;
-  onOpenRoomsTab?: () => void;
+  onLaunchOrJoinRoom?: (event: BuzzEvent) => Promise<void>;
 }
 
 export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
@@ -42,7 +42,7 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
   contacts,
   onBackMobile,
   onRefreshEvents,
-  onOpenRoomsTab,
+  onLaunchOrJoinRoom,
 }) => {
   const { showToast } = useToast();
   const [comments, setComments] = useState<EventComment[]>([]);
@@ -422,16 +422,25 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
             </>
           )}
 
-          {event.event_mode === 'online' && event.room_enabled && !isCancelled && onOpenRoomsTab && (
-            <button
-              type="button"
-              onClick={onOpenRoomsTab}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--cf-accent)]/40 bg-[var(--cf-accent)]/12 px-3.5 py-2 text-xs font-semibold text-[var(--cf-accent)] hover:bg-[var(--cf-accent)]/20"
-            >
-              <Radio className="h-3.5 w-3.5" />
-              <span>Open Buzz Rooms</span>
-            </button>
-          )}
+          {event.event_mode === 'online' &&
+            event.room_enabled &&
+            !isCancelled &&
+            onLaunchOrJoinRoom && (
+              <button
+                type="button"
+                onClick={() => void onLaunchOrJoinRoom(event)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--cf-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)]"
+              >
+                <Radio className="h-3.5 w-3.5" />
+                <span>
+                  {event.room_id
+                    ? 'Join Live Room'
+                    : isHost
+                      ? 'Launch Live Room'
+                      : 'Open Buzz Rooms'}
+                </span>
+              </button>
+            )}
 
           {isHost && !isCancelled && (
             <button
