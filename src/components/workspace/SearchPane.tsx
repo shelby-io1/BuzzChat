@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Camera,
   Clock,
   Inbox,
@@ -24,6 +25,7 @@ interface SearchPaneProps {
   onOpenConversation: (conversationId: string) => void;
   onInspectProfile: (profile: Profile) => void;
   onOpenShareHandle: () => void;
+  onBack?: () => void;
 }
 
 function highlightText(text: string, query: string): React.ReactNode {
@@ -55,6 +57,7 @@ export const SearchPane: React.FC<SearchPaneProps> = ({
   onOpenConversation,
   onInspectProfile,
   onOpenShareHandle,
+  onBack,
 }) => {
   const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [peopleResults, setPeopleResults] = useState<Profile[]>([]);
@@ -135,13 +138,25 @@ export const SearchPane: React.FC<SearchPaneProps> = ({
     <div className="flex h-full flex-col bg-[var(--cf-surface)]">
       {/* Header */}
       <div className="flex min-h-[65px] items-center justify-between border-b border-[var(--cf-border)] px-4 py-3.5">
-        <div>
-          <h1 className="font-serif-editorial text-xl font-semibold text-[var(--cf-ink)]">
-            Find People
-          </h1>
-          <p className="mt-0.5 text-xs text-[var(--cf-muted)]">
-            Search by @username or display name, or scan a QR code
-          </p>
+        <div className="flex items-center gap-2 min-w-0">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back to chats"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+          )}
+          <div className="min-w-0">
+            <h1 className="font-serif-editorial text-xl font-semibold text-[var(--cf-ink)] leading-tight">
+              Find People
+            </h1>
+            <p className="mt-0.5 truncate text-xs text-[var(--cf-muted)]">
+              Search @username or scan a QR code
+            </p>
+          </div>
         </div>
       </div>
 

@@ -1,0 +1,729 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Calendar,
+  Check,
+  Clock,
+  Globe,
+  Layers,
+  Lock,
+  MapPin,
+  Radio,
+  Repeat,
+  Send,
+  Share2,
+  Shield,
+  ShieldOff,
+  Star,
+  Trash2,
+  UserPlus,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import { eventService } from '../../services/eventService';
+import { Avatar } from '../ui/Avatar';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { useToast } from '../../contexts/ToastContext';
+import { formatConversationDate } from '../../utils/formatters';
+import type { BuzzEvent, Contact, EventComment } from '../../types/chat';
+
+interface EventDetailPanelProps {
+  event: BuzzEvent;
+  currentUserId: string;
+  contacts: Contact[];
+  onBackMobile: () => void;
+  onRefreshEvents: () => Promise<void>;
+  onOpenRoomsTab?: () => void;
+}
+
+export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
+  event,
+  currentUserId,
+  contacts,
+  onBackMobile,
+  onRefreshEvents,
+  onOpenRoomsTab,
+}) => {
+  const { showToast } = useToast();
+  const [comments, setComments] = useState<EventComment[]>([]);
+  const [loadingComments, setLoadingComments] = useState(true);
+  const [commentText, setCommentText] = useState('');
+  const [postingComment, setPostingComment] = useState(false);
+  const [rsvpBusy, setRsvpBusy] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [selectedInvites, setSelectedInvites] = useState<Set<string>>(new Set());
+  const [sendingInvites, setSendingInvites] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+
+  const loadComments = useCallback(async () => {
+    setLoadingComments(true);
+    try {
+      const list = await eventService.listComments(event.id);
+      setComments(list);
+    } catch (err) {
+      console.error('Failed to load event comments:', err);
+    } finally {
+      setLoadingComments(false);
+    }
+  }, [event.id]);
+
+  useEffect(() => {
+    void loadComments();
+  }, [loadComments]);
+
+  const isPrimaryHost = event.creator_id === currentUserId;
+  const isHost = useMemo(
+    () => isPrimaryHost || event.hosts.some((h) => h.user_id === currentUserId),
+    [event.hosts, currentUserId, isPrimaryHost]
+  );
+
+  const myRsvp = useMemo(
+    () => event.rsvps.find((r) => r.user_id === currentUserId) ?? null,
+    [event.rsvps, currentUserId]
+  );
+
+  const goingRsvps = useMemo(
+    () => event.rsvps.filter((r) => r.status === 'going'),
+    [event.rsvps]
+  );
+  const interestedRsvps = useMemo(
+    () => event.rsvps.filter((r) => r.status === 'interested'),
+    [event.rsvps]
+  );
+  const waitlistRsvps = useMemo(
+    () => event.rsvps.filter((r) => r.status === 'waitlist'),
+    [event.rsvps]
+  );
+
+  const hostUserIds = useMemo(
+    () => new Set(event.hosts.map((h) => h.user_id)),
+    [event.hosts]
+  );
+
+  const invitableContacts = useMemo(() => {
+    const existing = new Set(event.rsvps.map((r) => r.user_id));
+    existing.add(currentUserId);
+    return contacts.filter((c) => c.profile && !existing.has(c.profile.id));
+  }, [contacts, event.rsvps, currentUserId]);
+
+  const isPast = new Date(event.ends_at).getTime() < Date.now();
+  const isCancelled = event.status === 'cancelled';
+
+  const startDate = new Date(event.starts_at);
+  const endDate = new Date(event.ends_at);
+  const dateLabel = startDate.toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  const timeRangeLabel = `${startDate.toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  })} – ${endDate.toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  })}`;
+
+  const handleRsvp = async (status: 'going' | 'interested' | 'not_going') => {
+    if (rsvpBusy || isCancelled) return;
+    setRsvpBusy(true);
+    try {
+      const result = await eventService.rsvpEvent(event.id, status, true);
+      await onRefreshEvents();
+      if (result === 'waitlist') {
+        showToast('Event is at capacity — you were added to the waitlist.', 'info');
+      } else if (result === 'going') {
+        showToast("You're marked as Going!", 'success');
+      } else if (result === 'interested') {
+        showToast('Marked as Interested.', 'success');
+      } else {
+        showToast('RSVP updated to Not Going.', 'info');
+      }
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to update RSVP.',
+        'error'
+      );
+    } finally {
+      setRsvpBusy(false);
+    }
+  };
+
+  const handleSendInvites = async () => {
+    if (selectedInvites.size === 0 || sendingInvites) return;
+    setSendingInvites(true);
+    try {
+      const count = await eventService.inviteUsers(event.id, Array.from(selectedInvites));
+      setSelectedInvites(new Set());
+      setInviteOpen(false);
+      await onRefreshEvents();
+      showToast(
+        count > 0
+          ? `Sent ${count} event ${count === 1 ? 'invitation' : 'invitations'}.`
+          : 'Selected contacts were already invited.',
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to send invitations.',
+        'error'
+      );
+    } finally {
+      setSendingInvites(false);
+    }
+  };
+
+  const handlePostComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!commentText.trim() || postingComment) return;
+    setPostingComment(true);
+    try {
+      await eventService.postComment(event.id, commentText);
+      setCommentText('');
+      await loadComments();
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to post comment.',
+        'error'
+      );
+    } finally {
+      setPostingComment(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    try {
+      await eventService.deleteComment(commentId);
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to delete comment.',
+        'error'
+      );
+    }
+  };
+
+  const handleToggleCoHost = async (targetUserId: string, currentlyCoHost: boolean) => {
+    try {
+      await eventService.manageCoHost(event.id, targetUserId, !currentlyCoHost);
+      await onRefreshEvents();
+      showToast(
+        currentlyCoHost ? 'Co-host role removed.' : 'Promoted to Co-host.',
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to update co-host.',
+        'error'
+      );
+    }
+  };
+
+  const handleConfirmCancel = async () => {
+    setCancelling(true);
+    try {
+      await eventService.cancelEvent(event.id);
+      setConfirmCancel(false);
+      await onRefreshEvents();
+      showToast('Event cancelled and attendees notified.', 'info');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Unable to cancel event.',
+        'error'
+      );
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/app/hub`);
+      showToast('Event link copied.', 'success');
+    } catch {
+      showToast('Could not copy link.', 'error');
+    }
+  };
+
+  const capacityPercent =
+    event.capacity && event.capacity > 0
+      ? Math.min(100, Math.round((goingRsvps.length / event.capacity) * 100))
+      : null;
+
+  return (
+    <div className="flex h-full flex-col overflow-y-auto bg-[var(--cf-canvas)] text-[var(--cf-ink)]">
+      {/* Cover Banner */}
+      <div
+        className="relative shrink-0 px-4 sm:px-6 pt-4 pb-5 text-[#F5F0E5]"
+        style={{
+          background: `linear-gradient(135deg, ${event.cover_color || '#3D4B59'}, #1B211C)`,
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onBackMobile}
+            aria-label="Back to Hub"
+            className="inline-flex md:hidden items-center gap-1 rounded-lg bg-black/25 px-2.5 py-1.5 text-xs font-medium text-[#F5F0E5] hover:bg-black/40"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>Back</span>
+          </button>
+
+          <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+            <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium capitalize">
+              {event.visibility === 'private' ? (
+                <Lock className="h-3 w-3" />
+              ) : event.visibility === 'community' ? (
+                <Layers className="h-3 w-3" />
+              ) : (
+                <Globe className="h-3 w-3" />
+              )}
+              <span>
+                {event.community?.name
+                  ? `${event.community.name} · ${event.visibility}`
+                  : event.visibility}
+              </span>
+            </span>
+            {isCancelled && (
+              <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-semibold">
+                Cancelled
+              </span>
+            )}
+            {!isCancelled && isPast && (
+              <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-semibold">
+                Past Event
+              </span>
+            )}
+          </div>
+        </div>
+
+        <h1 className="mt-4 font-serif-editorial text-2xl sm:text-3xl font-semibold leading-tight">
+          {event.title}
+        </h1>
+      </div>
+
+      {/* Main Content */}
+      <div className="mx-auto w-full max-w-4xl space-y-5 p-4 sm:p-6">
+        {/* 3 Info Summary Cards */}
+        <div className="grid gap-2.5 sm:grid-cols-3">
+          <div className="flex items-start gap-2.5 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-3.5">
+            <Calendar className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cf-accent)]" />
+            <div className="min-w-0 text-xs">
+              <p className="font-semibold text-[var(--cf-ink)]">{dateLabel}</p>
+              <p className="text-[var(--cf-muted)]">{timeRangeLabel}</p>
+              {event.recurrence !== 'none' && (
+                <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-[var(--cf-accent)] capitalize">
+                  <Repeat className="h-3 w-3" />
+                  <span>Repeats {event.recurrence}</span>
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-3.5">
+            {event.event_mode === 'online' ? (
+              <Radio className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cf-accent)]" />
+            ) : (
+              <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cf-accent)]" />
+            )}
+            <div className="min-w-0 text-xs">
+              <p className="font-semibold text-[var(--cf-ink)]">
+                {event.event_mode === 'online' ? 'Online · Buzz Room' : 'In-Person'}
+              </p>
+              <p className="truncate text-[var(--cf-muted)]">
+                {event.event_mode === 'online'
+                  ? event.room_enabled
+                    ? 'Live audio/video room ready in Calls → Rooms'
+                    : 'Online event'
+                  : event.location || 'Location TBA'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-3.5">
+            <Users className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cf-accent)]" />
+            <div className="min-w-0 flex-1 text-xs">
+              <p className="font-semibold text-[var(--cf-ink)] tabular-nums">
+                {goingRsvps.length}
+                {event.capacity ? ` / ${event.capacity}` : ''} going
+                {interestedRsvps.length > 0 ? ` · ${interestedRsvps.length} interested` : ''}
+              </p>
+              {capacityPercent !== null ? (
+                <>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--cf-canvas)]">
+                    <div
+                      className="h-full rounded-full bg-[var(--cf-accent)] transition-all"
+                      style={{ width: `${capacityPercent}%` }}
+                    />
+                  </div>
+                  <p className="mt-1 text-[10.5px] text-[var(--cf-muted)]">
+                    {waitlistRsvps.length > 0
+                      ? `${waitlistRsvps.length} on waitlist`
+                      : `Waitlist opens at ${event.capacity}`}
+                  </p>
+                </>
+              ) : (
+                <p className="text-[var(--cf-muted)]">Open capacity</p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* RSVP & Action Controls */}
+        <div className="flex flex-wrap items-center gap-2">
+          {!isCancelled && !isPast && (
+            <>
+              <button
+                type="button"
+                disabled={rsvpBusy}
+                onClick={() => void handleRsvp('going')}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                  myRsvp?.status === 'going' || myRsvp?.status === 'waitlist'
+                    ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                    : 'border-[var(--cf-border)] bg-[var(--cf-surface)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]'
+                }`}
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>
+                  {myRsvp?.status === 'waitlist' ? 'On Waitlist' : 'Going'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={rsvpBusy}
+                onClick={() => void handleRsvp('interested')}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                  myRsvp?.status === 'interested'
+                    ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                    : 'border-[var(--cf-border)] bg-[var(--cf-surface)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]'
+                }`}
+              >
+                <Star className="h-3.5 w-3.5" />
+                <span>Interested</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={rsvpBusy}
+                onClick={() => void handleRsvp('not_going')}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                  myRsvp?.status === 'not_going'
+                    ? 'border-[var(--cf-danger)] bg-[var(--cf-danger-bg)] text-[var(--cf-danger)]'
+                    : 'border-[var(--cf-border)] bg-[var(--cf-surface)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]'
+                }`}
+              >
+                <XCircle className="h-3.5 w-3.5" />
+                <span>Not Going</span>
+              </button>
+            </>
+          )}
+
+          {event.event_mode === 'online' && event.room_enabled && !isCancelled && onOpenRoomsTab && (
+            <button
+              type="button"
+              onClick={onOpenRoomsTab}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--cf-accent)]/40 bg-[var(--cf-accent)]/12 px-3.5 py-2 text-xs font-semibold text-[var(--cf-accent)] hover:bg-[var(--cf-accent)]/20"
+            >
+              <Radio className="h-3.5 w-3.5" />
+              <span>Open Buzz Rooms</span>
+            </button>
+          )}
+
+          {isHost && !isCancelled && (
+            <button
+              type="button"
+              onClick={() => setInviteOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-2 text-xs font-semibold text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]"
+            >
+              <UserPlus className="h-3.5 w-3.5 text-[var(--cf-accent)]" />
+              <span>Invite</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void handleCopyLink()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-2 text-xs font-semibold text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]"
+          >
+            <Share2 className="h-3.5 w-3.5 text-[var(--cf-muted)]" />
+            <span>Share</span>
+          </button>
+
+          {isHost && !isCancelled && (
+            <button
+              type="button"
+              onClick={() => setConfirmCancel(true)}
+              className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-[var(--cf-danger)]/40 bg-[var(--cf-danger-bg)] px-3 py-2 text-xs font-semibold text-[var(--cf-danger)] hover:opacity-90"
+            >
+              <XCircle className="h-3.5 w-3.5" />
+              <span>Cancel Event</span>
+            </button>
+          )}
+        </div>
+
+        {/* Inline Host Invite Box */}
+        {inviteOpen && isHost && (
+          <div className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-[var(--cf-ink)]">
+                Invite contacts to {event.title}
+              </p>
+              <button
+                type="button"
+                onClick={() => setInviteOpen(false)}
+                className="text-xs text-[var(--cf-muted)] hover:text-[var(--cf-ink)]"
+              >
+                Close
+              </button>
+            </div>
+            {invitableContacts.length === 0 ? (
+              <p className="text-xs text-[var(--cf-muted)]">
+                All of your contacts are already invited or attending.
+              </p>
+            ) : (
+              <>
+                <div className="max-h-40 overflow-y-auto rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] divide-y divide-[var(--cf-border)]/60">
+                  {invitableContacts.map((c) => {
+                    const p = c.profile!;
+                    const checked = selectedInvites.has(p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedInvites((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(p.id)) next.delete(p.id);
+                            else next.add(p.id);
+                            return next;
+                          });
+                        }}
+                        className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-[var(--cf-surface-hover)]"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Avatar name={p.full_name} src={p.avatar_url} size="xs" />
+                          <span className="truncate font-medium">
+                            {c.nickname || p.full_name}
+                          </span>
+                        </div>
+                        <span
+                          className={`flex h-4 w-4 items-center justify-center rounded border ${
+                            checked
+                              ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                              : 'border-[var(--cf-border)]'
+                          }`}
+                        >
+                          {checked && <Check className="h-3 w-3" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={selectedInvites.size === 0 || sendingInvites}
+                    onClick={() => void handleSendInvites()}
+                    className="rounded-lg bg-[var(--cf-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] disabled:opacity-50"
+                  >
+                    {sendingInvites
+                      ? 'Sending...'
+                      : `Send ${selectedInvites.size} ${selectedInvites.size === 1 ? 'Invite' : 'Invites'}`}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Two-column Body: About + Discussion | Hosts + Attendees */}
+        <div className="grid gap-5 lg:grid-cols-[1fr_260px]">
+          <div className="space-y-5 min-w-0">
+            <section className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-1.5">
+              <h2 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                About this event
+              </h2>
+              <p className="whitespace-pre-wrap text-xs leading-relaxed text-[var(--cf-ink)]">
+                {event.description || 'No description provided yet.'}
+              </p>
+            </section>
+
+            {/* Event Discussion */}
+            <section className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                  Event Discussion ({comments.length})
+                </h2>
+              </div>
+
+              {loadingComments ? (
+                <p className="text-xs text-[var(--cf-muted)]">Loading discussion...</p>
+              ) : comments.length === 0 ? (
+                <p className="text-xs text-[var(--cf-muted)]">
+                  No comments yet. Ask a question or start the conversation!
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {comments.map((c) => {
+                    const canDelete = c.user_id === currentUserId || isHost;
+                    return (
+                      <div
+                        key={c.id}
+                        className="flex items-start gap-2.5 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-3"
+                      >
+                        <Avatar
+                          name={c.author?.full_name || 'User'}
+                          src={c.author?.avatar_url}
+                          size="xs"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-xs font-semibold text-[var(--cf-ink)]">
+                              {c.author?.full_name || 'Member'}
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="inline-flex items-center gap-1 text-[10px] text-[var(--cf-muted)]">
+                                <Clock className="h-2.5 w-2.5" />
+                                {formatConversationDate(c.created_at)}
+                              </span>
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteComment(c.id)}
+                                  aria-label="Delete comment"
+                                  className="rounded p-0.5 text-[var(--cf-muted)] hover:text-[var(--cf-danger)]"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-[var(--cf-ink)]/90">
+                            {c.content}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <form onSubmit={(e) => void handlePostComment(e)} className="flex items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  maxLength={2000}
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  placeholder="Write a comment or question..."
+                  className="flex-1 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-3 py-2 text-xs text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={postingComment || !commentText.trim()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--cf-accent)] px-3 py-2 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)] disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>Post</span>
+                </button>
+              </form>
+            </section>
+          </div>
+
+          {/* Right Sidebar: Hosts & Attendees */}
+          <div className="space-y-4">
+            <section className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-2.5">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                Hosts ({event.hosts.length})
+              </h3>
+              <div className="space-y-2">
+                {event.hosts.map((h) => (
+                  <div key={h.user_id} className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Avatar
+                        name={h.profile?.full_name || 'Host'}
+                        src={h.profile?.avatar_url}
+                        size="xs"
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-[var(--cf-ink)]">
+                          {h.profile?.full_name || 'Host'}
+                        </p>
+                        <p className="text-[10.5px] capitalize text-[var(--cf-accent)]">
+                          {h.role === 'host' ? 'Host' : 'Co-host'}
+                        </p>
+                      </div>
+                    </div>
+                    {isPrimaryHost && h.role === 'co_host' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleCoHost(h.user_id, true)}
+                        title="Remove co-host"
+                        className="rounded p-1 text-[var(--cf-muted)] hover:text-[var(--cf-danger)]"
+                      >
+                        <ShieldOff className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-2.5">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--cf-muted)]">
+                Going ({goingRsvps.length})
+              </h3>
+              {goingRsvps.length === 0 ? (
+                <p className="text-xs text-[var(--cf-muted)]">No attendees yet.</p>
+              ) : (
+                <div className="space-y-2 max-h-56 overflow-y-auto">
+                  {goingRsvps.map((r) => {
+                    const alreadyHost = hostUserIds.has(r.user_id);
+                    return (
+                      <div key={r.user_id} className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Avatar
+                            name={r.profile?.full_name || 'Attendee'}
+                            src={r.profile?.avatar_url}
+                            size="xs"
+                          />
+                          <span className="truncate text-xs font-medium text-[var(--cf-ink)]">
+                            {r.profile?.full_name || 'Member'}
+                          </span>
+                        </div>
+                        {isPrimaryHost && !alreadyHost && (
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleCoHost(r.user_id, false)}
+                            title="Make co-host"
+                            className="rounded p-1 text-[var(--cf-muted)] hover:text-[var(--cf-accent)]"
+                          >
+                            <Shield className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={confirmCancel}
+        title="Cancel this event?"
+        description={`Cancel "${event.title}"? All attendees marked Going, Interested, or Waitlisted will be notified.`}
+        confirmLabel="Cancel Event"
+        destructive
+        loading={cancelling}
+        onConfirm={() => void handleConfirmCancel()}
+        onCancel={() => setConfirmCancel(false)}
+      />
+    </div>
+  );
+};

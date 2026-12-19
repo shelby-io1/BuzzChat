@@ -43,10 +43,26 @@ export default function App() {
                     }
                   />
                   <Route
+                    path="/app/hub"
+                    element={
+                      <ProtectedRoute>
+                        <WorkspacePage initialTab="hub" />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/app/hub/:conversationId"
+                    element={
+                      <ProtectedRoute>
+                        <WorkspacePage initialTab="hub" />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
                     path="/app/groups"
                     element={
                       <ProtectedRoute>
-                        <WorkspacePage initialTab="chats" />
+                        <WorkspacePage initialTab="hub" />
                       </ProtectedRoute>
                     }
                   />
@@ -54,7 +70,7 @@ export default function App() {
                     path="/app/groups/:conversationId"
                     element={
                       <ProtectedRoute>
-                        <WorkspacePage initialTab="chats" />
+                        <WorkspacePage initialTab="hub" />
                       </ProtectedRoute>
                     }
                   />
@@ -82,7 +98,7 @@ export default function App() {
                     path="/app/search"
                     element={
                       <ProtectedRoute>
-                        <WorkspacePage initialTab="search" />
+                        <WorkspacePage initialTab="chats" initialOpenFindPeople />
                       </ProtectedRoute>
                     }
                   />

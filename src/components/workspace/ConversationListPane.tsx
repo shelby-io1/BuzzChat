@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Archive,
@@ -7,7 +7,6 @@ import {
   Ban,
   Bell,
   BellOff,
-  ChevronDown,
   ChevronRight,
   Clock,
   Eraser,
@@ -17,7 +16,6 @@ import {
   Hash,
   Inbox,
   Info,
-  Layers,
   ListPlus,
   Lock,
   LogOut,
@@ -36,6 +34,7 @@ import {
   Trash2,
   Unlock,
   User,
+  UserPlus,
   Users,
   X,
   Zap,
@@ -49,12 +48,10 @@ import { formatCallLogPreview } from '../../utils/callHelpers';
 import { getConversationDisplay } from '../../utils/conversationHelpers';
 import type {
   ChatList,
-  Community,
   Contact,
   Conversation,
   GlobalSearchCategory,
   GlobalSearchResult,
-  GroupKind,
   Message,
   Profile,
 } from '../../types/chat';
@@ -119,7 +116,6 @@ interface ConversationListPaneProps {
   onRequestOpenLocked: () => void;
   onRelockChats: () => void;
   conversations: Conversation[];
-  communities: Community[];
   chatLists: ChatList[];
   blockedUserIds: Set<string>;
   contactsMap: Map<string, Contact>;
@@ -135,13 +131,12 @@ interface ConversationListPaneProps {
   onSelectConversation: (conversationId: string, jumpToMessageId?: string) => void;
   onStartDirectChat: (targetUserId: string) => Promise<void>;
   onInspectProfile: (profile: Profile) => void;
-  onOpenTab?: (tab: 'buzz') => void;
+  onOpenTab?: (tab: 'buzz' | 'hub') => void;
+  onOpenFindPeople?: () => void;
   notificationsUnread?: number;
   onOpenNotifications?: () => void;
   onOpenInfo: (conversationId: string) => void;
   onNewChat: () => void;
-  onOpenNewSpace: (kind: GroupKind, community?: Community) => void;
-  onOpenNewCommunity: () => void;
   onTogglePin: (conversationId: string, current: boolean) => void;
   onToggleFavorite: (conversationId: string, current: boolean) => void;
   onOpenAddToList: (conversation: Conversation) => void;
@@ -159,7 +154,6 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
   onRequestOpenLocked,
   onRelockChats,
   conversations,
-  communities,
   chatLists,
   blockedUserIds,
   contactsMap,
@@ -176,12 +170,11 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
   onStartDirectChat,
   onInspectProfile,
   onOpenTab,
+  onOpenFindPeople,
   notificationsUnread = 0,
   onOpenNotifications,
   onOpenInfo,
   onNewChat,
-  onOpenNewSpace,
-  onOpenNewCommunity,
   onTogglePin,
   onToggleFavorite,
   onOpenAddToList,
@@ -192,11 +185,8 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
   onToggleBlockUser,
   onRequestDeleteConversation,
 }) => {
-  // 'all' | 'unread' | 'groups' | 'communities' | 'favorites' | 'requests' | 'list:<id>'
+  // 'all' | 'unread' | 'favorites' | 'requests' | 'list:<id>'
   const [filterMode, setFilterMode] = useState<string>('all');
-  const [createMenuOpen, setCreateMenuOpen] = useState(false);
-  const [expandedCommunities, setExpandedCommunities] = useState<Set<string>>(new Set());
-  const createMenuRef = useRef<HTMLDivElement>(null);
 
   // Global search & dedicated Search Filters sub-page state
   const [searchFiltersOpen, setSearchFiltersOpen] = useState(false);
@@ -230,25 +220,6 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
     }
   }, [viewMode]);
 
-  // Close "+ New" dropdown on outside click or Escape
-  useEffect(() => {
-    if (!createMenuOpen) return;
-    const onOutside = (e: MouseEvent) => {
-      if (createMenuRef.current && !createMenuRef.current.contains(e.target as Node)) {
-        setCreateMenuOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCreateMenuOpen(false);
-    };
-    document.addEventListener('mousedown', onOutside);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onOutside);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [createMenuOpen]);
-
   // Reset custom list filter if that list was deleted
   useEffect(() => {
     if (filterMode.startsWith('list:')) {
@@ -273,6 +244,12 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
     };
   }, [openMenu]);
 
+  // Chats tab is strictly for 1-on-1 direct conversations (Groups, Channels, Communities & Events live in Hub)
+  const directConversations = useMemo(
+    () => conversations.filter((c) => c.type === 'direct'),
+    [conversations]
+  );
+
   const conversationMap = useMemo(
     () => new Map(conversations.map((c) => [c.id, c])),
     [conversations]
@@ -287,42 +264,30 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
 
   const hasUnreadChats = useMemo(
     () =>
-      conversations.some((conv) => {
+      directConversations.some((conv) => {
         const display = getConversationDisplay(conv, currentUserId, contactsMap);
         const archived = display.myMembership?.is_archived ?? false;
         const locked = display.myMembership?.is_locked ?? false;
         return !archived && !locked && !display.isIncomingRequest && conv.unread_count > 0;
       }),
-    [conversations, currentUserId, contactsMap]
-  );
-
-  const hasUnreadGroups = useMemo(
-    () =>
-      conversations.some((conv) => {
-        if (conv.type !== 'group') return false;
-        const display = getConversationDisplay(conv, currentUserId, contactsMap);
-        const archived = display.myMembership?.is_archived ?? false;
-        const locked = display.myMembership?.is_locked ?? false;
-        return !archived && !locked && conv.unread_count > 0;
-      }),
-    [conversations, currentUserId, contactsMap]
+    [directConversations, currentUserId, contactsMap]
   );
 
   const incomingRequestCount = useMemo(
     () =>
-      conversations.filter((conv) => {
+      directConversations.filter((conv) => {
         const display = getConversationDisplay(conv, currentUserId, contactsMap);
         const archived = display.myMembership?.is_archived ?? false;
         const locked = display.myMembership?.is_locked ?? false;
         return !archived && !locked && display.isIncomingRequest;
       }).length,
-    [conversations, currentUserId, contactsMap]
+    [directConversations, currentUserId, contactsMap]
   );
 
   const archivedStats = useMemo(() => {
     let count = 0;
     let unread = 0;
-    for (const conv of conversations) {
+    for (const conv of directConversations) {
       const display = getConversationDisplay(conv, currentUserId, contactsMap);
       if (display.myMembership?.is_archived && !display.myMembership?.is_locked) {
         count += 1;
@@ -330,12 +295,12 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
       }
     }
     return { count, unread };
-  }, [conversations, currentUserId, contactsMap]);
+  }, [directConversations, currentUserId, contactsMap]);
 
   const lockedStats = useMemo(() => {
     let count = 0;
     let unread = 0;
-    for (const conv of conversations) {
+    for (const conv of directConversations) {
       const display = getConversationDisplay(conv, currentUserId, contactsMap);
       if (display.myMembership?.is_locked) {
         count += 1;
@@ -343,48 +308,12 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
       }
     }
     return { count, unread };
-  }, [conversations, currentUserId, contactsMap]);
-
-  const spacesByCommunity = useMemo(() => {
-    const map = new Map<string, Conversation[]>();
-    for (const conv of conversations) {
-      if (conv.type !== 'group' || !conv.community_id) continue;
-      const myMem = conv.members.find((m) => m.user_id === currentUserId);
-      if (myMem?.is_archived || myMem?.is_locked) continue;
-      const list = map.get(conv.community_id) ?? [];
-      list.push(conv);
-      map.set(conv.community_id, list);
-    }
-    return map;
-  }, [conversations, currentUserId]);
-
-  const filteredCommunities = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return communities.filter((comm) => {
-      if (!q) return true;
-      if (comm.name.toLowerCase().includes(q)) return true;
-      if ((comm.description ?? '').toLowerCase().includes(q)) return true;
-      const linked = spacesByCommunity.get(comm.id) ?? [];
-      return linked.some((s) => (s.title ?? '').toLowerCase().includes(q));
-    });
-  }, [communities, searchQuery, spacesByCommunity]);
-
-  const toggleCommunity = (id: string) => {
-    setExpandedCommunities((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
+  }, [directConversations, currentUserId, contactsMap]);
 
   const filteredConversations = useMemo(() => {
-    if (viewMode === 'chats' && filterMode === 'communities') {
-      return [];
-    }
     const q = searchQuery.trim().toLowerCase();
 
-    return conversations
+    return directConversations
       .filter((conv) => {
         const display = getConversationDisplay(conv, currentUserId, contactsMap);
         const archived = display.myMembership?.is_archived ?? false;
@@ -404,7 +333,6 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
           } else {
             if (display.isIncomingRequest) return false;
             if (filterMode === 'unread' && conv.unread_count === 0) return false;
-            if (filterMode === 'groups' && conv.type !== 'group') return false;
             if (filterMode === 'favorites' && !favorite) return false;
             if (activeListConvSet && !activeListConvSet.has(conv.id)) return false;
           }
@@ -428,7 +356,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
         );
       });
   }, [
-    conversations,
+    directConversations,
     viewMode,
     currentUserId,
     contactsMap,
@@ -645,7 +573,7 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
     }
     if (item.category === 'communities') {
       onSearchChange('');
-      setFilterMode('communities');
+      onOpenTab?.('hub');
     }
   };
 
@@ -865,7 +793,19 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
         </div>
 
         {viewMode === 'chats' && (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            {onOpenFindPeople && (
+              <button
+                type="button"
+                onClick={onOpenFindPeople}
+                title="Find People & QR"
+                aria-label="Find people or scan QR code"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)] transition-colors"
+              >
+                <UserPlus className="h-4 w-4" />
+              </button>
+            )}
+
             {onOpenNotifications && (
               <button
                 type="button"
@@ -883,107 +823,16 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
               </button>
             )}
 
-            <div ref={createMenuRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setCreateMenuOpen((prev) => !prev)}
-                aria-expanded={createMenuOpen}
-                aria-label="Create new chat, group, channel, or community"
-                className="inline-flex items-center gap-1 rounded-lg bg-[var(--cf-accent)] px-2.5 py-1.5 text-xs font-semibold text-[var(--cf-accent-ink,#F5F0E5)] hover:bg-[var(--cf-accent-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>New</span>
-              </button>
-
-              {createMenuOpen && (
-                <div className="absolute right-0 top-10 z-30 w-56 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-1.5 shadow-xl">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreateMenuOpen(false);
-                      onNewChat();
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
-                  >
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]">
-                      <MessageSquarePlus className="h-3.5 w-3.5" />
-                    </span>
-                    <div>
-                      <p className="font-semibold text-[var(--cf-ink)]">New Chat</p>
-                      <p className="text-[10.5px] text-[var(--cf-muted)]">Direct 1-on-1 message</p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreateMenuOpen(false);
-                      onOpenNewSpace('standard');
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
-                  >
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--cf-accent)]/15 text-[var(--cf-accent)]">
-                      <Users className="h-3.5 w-3.5" />
-                    </span>
-                    <div>
-                      <p className="font-semibold text-[var(--cf-ink)]">New Group</p>
-                      <p className="text-[10.5px] text-[var(--cf-muted)]">Standard group chat</p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreateMenuOpen(false);
-                      onOpenNewSpace('anonymous');
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
-                  >
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#8B5CF6]/15 text-[#8B5CF6]">
-                      <EyeOff className="h-3.5 w-3.5" />
-                    </span>
-                    <div>
-                      <p className="font-semibold text-[var(--cf-ink)]">Anonymous Group</p>
-                      <p className="text-[10.5px] text-[var(--cf-muted)]">Chat using masked aliases</p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreateMenuOpen(false);
-                      onOpenNewSpace('channel');
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
-                  >
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#F59E0B]/15 text-[#D97706] dark:text-[#FBBF24]">
-                      <Megaphone className="h-3.5 w-3.5" />
-                    </span>
-                    <div>
-                      <p className="font-semibold text-[var(--cf-ink)]">New Channel</p>
-                      <p className="text-[10.5px] text-[var(--cf-muted)]">Admin-only broadcasts</p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreateMenuOpen(false);
-                      onOpenNewCommunity();
-                    }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--cf-surface)]"
-                  >
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#10B981]/15 text-[#10B981]">
-                      <Layers className="h-3.5 w-3.5" />
-                    </span>
-                    <div>
-                      <p className="font-semibold text-[var(--cf-ink)]">New Community</p>
-                      <p className="text-[10.5px] text-[var(--cf-muted)]">Group hub &amp; announcements</p>
-                    </div>
-                  </button>
-                </div>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={onNewChat}
+              title="New direct message"
+              aria-label="New direct message"
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--cf-accent)] px-2.5 py-1.5 text-xs font-semibold text-[var(--cf-accent-ink,#F5F0E5)] hover:bg-[var(--cf-accent-hover)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--cf-accent)]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New</span>
+            </button>
           </div>
         )}
 
@@ -1158,42 +1007,6 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                   }`}
                 />
               )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setFilterMode('groups')}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                filterMode === 'groups'
-                  ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
-                  : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
-              }`}
-            >
-              <Users className="h-3 w-3" />
-              <span>Groups</span>
-              {hasUnreadGroups && (
-                <span
-                  aria-label="Unread group messages"
-                  className={`h-2 w-2 shrink-0 rounded-full ${
-                    filterMode === 'groups'
-                      ? 'bg-[#86EFAC] ring-2 ring-white/30'
-                      : 'bg-[#22C55E]'
-                  }`}
-                />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setFilterMode('communities')}
-              className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                filterMode === 'communities'
-                  ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
-                  : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-muted)] hover:text-[var(--cf-ink)]'
-              }`}
-            >
-              <Layers className="h-3 w-3" />
-              <span>Communities</span>
             </button>
 
             <button
@@ -1502,162 +1315,6 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
               </div>
             ))}
           </div>
-        ) : viewMode === 'chats' && filterMode === 'communities' ? (
-          filteredCommunities.length === 0 ? (
-            <EmptyState
-              icon={Layers}
-              title={searchQuery.trim() ? 'No matching communities' : 'No communities yet'}
-              description={
-                searchQuery.trim()
-                  ? `No community matched "${searchQuery.trim()}".`
-                  : 'Create a Community to organize related groups and announcement channels in one hub.'
-              }
-              actionLabel={!searchQuery.trim() ? 'New Community' : undefined}
-              onAction={!searchQuery.trim() ? onOpenNewCommunity : undefined}
-            />
-          ) : (
-            <div className="space-y-2.5 p-3">
-              {filteredCommunities.map((comm) => {
-                const linked = spacesByCommunity.get(comm.id) ?? [];
-                const expanded =
-                  expandedCommunities.has(comm.id) || Boolean(searchQuery.trim());
-                const isAdmin = comm.members.some(
-                  (m) => m.user_id === currentUserId && m.role === 'admin'
-                );
-
-                return (
-                  <div
-                    key={comm.id}
-                    className="overflow-hidden rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)]/70"
-                  >
-                    <div className="flex items-center justify-between gap-2 px-3 py-2.5">
-                      <button
-                        type="button"
-                        onClick={() => toggleCommunity(comm.id)}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                      >
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#10B981]/18 text-[#10B981]">
-                          <Layers className="h-4 w-4" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold text-[var(--cf-ink)]">
-                            {comm.name}
-                          </p>
-                          <p className="truncate text-[11px] text-[var(--cf-muted)]">
-                            {comm.members.length}{' '}
-                            {comm.members.length === 1 ? 'member' : 'members'} ·{' '}
-                            {linked.length} {linked.length === 1 ? 'space' : 'spaces'}
-                          </p>
-                        </div>
-                        {expanded ? (
-                          <ChevronDown className="h-4 w-4 shrink-0 text-[var(--cf-muted)]" />
-                        ) : (
-                          <ChevronRight className="h-4 w-4 shrink-0 text-[var(--cf-muted)]" />
-                        )}
-                      </button>
-
-                      {isAdmin && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenNewSpace('standard', comm)}
-                          title="Add group or channel to community"
-                          aria-label={`Add space to ${comm.name}`}
-                          className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] p-1.5 text-[var(--cf-accent)] hover:bg-[var(--cf-surface-hover)]"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-
-                    {expanded && (
-                      <div className="space-y-1 border-t border-[var(--cf-border)]/70 bg-[var(--cf-surface)]/50 p-1.5">
-                        {linked.length === 0 ? (
-                          <p className="px-3 py-2 text-[11px] text-[var(--cf-muted)]">
-                            No linked groups or channels yet.
-                          </p>
-                        ) : (
-                          linked.map((space) => {
-                            const spaceDisplay = getConversationDisplay(
-                              space,
-                              currentUserId,
-                              contactsMap
-                            );
-                            const kind = space.group_kind ?? 'standard';
-                            const isActive = space.id === activeConversationId;
-                            return (
-                              <button
-                                key={space.id}
-                                type="button"
-                                onClick={() => onSelectConversation(space.id)}
-                                className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
-                                  isActive
-                                    ? 'bg-[var(--cf-canvas)] ring-1 ring-[var(--cf-accent)]/35'
-                                    : 'hover:bg-[var(--cf-surface-hover)]'
-                                }`}
-                              >
-                                {spaceDisplay.avatarUrl ? (
-                                  <Avatar
-                                    name={spaceDisplay.title}
-                                    src={spaceDisplay.avatarUrl}
-                                    size="sm"
-                                    isGroup
-                                  />
-                                ) : kind === 'anonymous' ? (
-                                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#8B5CF6]/15 text-[#8B5CF6]">
-                                    <EyeOff className="h-3.5 w-3.5" />
-                                  </span>
-                                ) : kind === 'channel' ? (
-                                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F59E0B]/15 text-[#D97706] dark:text-[#FBBF24]">
-                                    <Megaphone className="h-3.5 w-3.5" />
-                                  </span>
-                                ) : (
-                                  <Avatar name={spaceDisplay.title} size="sm" isGroup />
-                                )}
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <div className="flex min-w-0 items-center gap-1.5">
-                                      <span className="truncate text-xs font-semibold text-[var(--cf-ink)]">
-                                        {spaceDisplay.title}
-                                      </span>
-                                      {kind === 'anonymous' && (
-                                        <span className="shrink-0 rounded-full bg-[#8B5CF6]/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#8B5CF6]">
-                                          Anon
-                                        </span>
-                                      )}
-                                      {kind === 'channel' && (
-                                        <span className="shrink-0 rounded-full bg-[#F59E0B]/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#D97706] dark:text-[#FBBF24]">
-                                          Channel
-                                        </span>
-                                      )}
-                                    </div>
-                                    <span className="tabular-nums shrink-0 text-[10px] text-[var(--cf-muted)]">
-                                      {formatConversationDate(space.last_message_at)}
-                                    </span>
-                                  </div>
-                                  <div className="mt-0.5 flex items-center justify-between gap-2">
-                                    <p className="truncate text-[11px] text-[var(--cf-muted)]">
-                                      {formatCallLogPreview(space.last_message_preview) ||
-                                        space.last_message_preview ||
-                                        'No messages yet'}
-                                    </p>
-                                    {space.unread_count > 0 && (
-                                      <span className="tabular-nums flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--cf-accent)] px-1 text-[10px] font-semibold text-[var(--cf-accent-ink)]">
-                                        {space.unread_count > 99 ? '99+' : space.unread_count}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              </button>
-                            );
-                          })
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )
         ) : filteredConversations.length === 0 && !searchQuery.trim() ? (
           <EmptyState
             icon={
@@ -1665,65 +1322,55 @@ export const ConversationListPane: React.FC<ConversationListPaneProps> = ({
                 ? Archive
                 : viewMode === 'locked'
                   ? Lock
-                  : filterMode === 'groups'
-                    ? Users
-                    : filterMode === 'favorites'
-                      ? Star
-                      : filterMode === 'requests'
-                        ? Inbox
-                        : MessageSquarePlus
+                  : filterMode === 'favorites'
+                    ? Star
+                    : filterMode === 'requests'
+                      ? Inbox
+                      : MessageSquarePlus
             }
             title={
               viewMode === 'archived'
                 ? 'There is nothing here'
                 : viewMode === 'locked'
                   ? 'No locked chats'
-                  : filterMode === 'groups'
-                    ? 'No groups yet'
-                    : filterMode === 'favorites'
-                      ? 'No favourite chats yet'
-                      : activeListName
-                        ? `No chats in "${activeListName}"`
-                        : filterMode === 'requests'
-                          ? 'No message requests'
-                          : filterMode === 'unread'
-                            ? 'All caught up'
-                            : 'No conversations yet'
+                  : filterMode === 'favorites'
+                    ? 'No favourite chats yet'
+                    : activeListName
+                      ? `No chats in "${activeListName}"`
+                      : filterMode === 'requests'
+                        ? 'No message requests'
+                        : filterMode === 'unread'
+                          ? 'All caught up'
+                          : 'No direct chats yet'
             }
             description={
               viewMode === 'archived'
                 ? 'You have no archived conversations right now.'
                 : viewMode === 'locked'
                   ? 'Use the chat menu to lock private threads behind your PIN.'
-                  : filterMode === 'groups'
-                    ? 'Tap + New above to create a Group, Anonymous Group, or Channel.'
-                    : filterMode === 'favorites'
-                      ? 'Open the 3-dot menu on any chat and tap "Add to favourites".'
-                      : activeListName
-                        ? 'Use "Add to list" in any chat menu to organize conversations here.'
-                        : filterMode === 'requests'
-                          ? 'When someone new wants to message you, their request will appear here until you accept.'
-                          : filterMode === 'unread'
-                            ? 'You have no unread messages in your active conversations.'
-                            : 'Start a direct conversation with a contact or create a group, channel, or community.'
+                  : filterMode === 'favorites'
+                    ? 'Open the 3-dot menu on any chat and tap "Add to favourites".'
+                    : activeListName
+                      ? 'Use "Add to list" in any chat menu to organize conversations here.'
+                      : filterMode === 'requests'
+                        ? 'When someone new wants to message you, their request will appear here until you accept.'
+                        : filterMode === 'unread'
+                          ? 'You have no unread messages in your direct conversations.'
+                          : 'Start a 1-on-1 conversation with a contact or tap Find People above.'
             }
             actionLabel={
               viewMode !== 'chats'
                 ? 'Go Back'
-                : filterMode === 'groups'
-                  ? 'New Group'
-                  : filterMode === 'all'
-                    ? 'Start a Chat'
-                    : undefined
+                : filterMode === 'all'
+                  ? 'Start a Chat'
+                  : undefined
             }
             onAction={
               viewMode !== 'chats'
                 ? () => onChangeViewMode('chats')
-                : filterMode === 'groups'
-                  ? () => onOpenNewSpace('standard')
-                  : filterMode === 'all'
-                    ? onNewChat
-                    : undefined
+                : filterMode === 'all'
+                  ? onNewChat
+                  : undefined
             }
           />
         ) : (

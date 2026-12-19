@@ -1,10 +1,10 @@
 import React from 'react';
 import {
   Bell,
+  Layers,
   LogOut,
   MessageSquare,
   Phone,
-  Search,
   Shield,
   UserCircle2,
   Zap,
@@ -17,6 +17,7 @@ interface NavigationRailProps {
   activeTab: RailTab;
   onSelectTab: (tab: RailTab) => void;
   totalUnread: number;
+  hubUnread?: number;
   notificationsUnread?: number;
   onOpenNotifications?: () => void;
   showModerationTab?: boolean;
@@ -29,6 +30,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
   activeTab,
   onSelectTab,
   totalUnread,
+  hubUnread = 0,
   notificationsUnread = 0,
   onOpenNotifications,
   showModerationTab = false,
@@ -43,10 +45,10 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
   }> = [
-    { id: 'chats', label: 'Chats & Groups', mobileLabel: 'Chats', icon: MessageSquare, badge: totalUnread },
+    { id: 'chats', label: 'Chats', mobileLabel: 'Chats', icon: MessageSquare, badge: totalUnread },
+    { id: 'hub', label: 'Hub · Groups, Channels, Communities & Events', mobileLabel: 'Hub', icon: Layers, badge: hubUnread },
     { id: 'buzz', label: 'Buzz & Status', mobileLabel: 'Buzz', icon: Zap },
-    { id: 'calls', label: 'Calls', mobileLabel: 'Calls', icon: Phone },
-    { id: 'search', label: 'Search', mobileLabel: 'Search', icon: Search },
+    { id: 'calls', label: 'Calls & Rooms', mobileLabel: 'Calls', icon: Phone },
     ...(showModerationTab
       ? [{ id: 'moderation' as RailTab, label: 'Moderation Dashboard', mobileLabel: 'Mod', icon: Shield }]
       : []),

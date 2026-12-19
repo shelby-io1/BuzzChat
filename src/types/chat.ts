@@ -479,4 +479,63 @@ export interface UserFeedback {
   responder?: Pick<Profile, 'id' | 'full_name' | 'username'> | null;
 }
 
-export type RailTab = 'chats' | 'buzz' | 'calls' | 'search' | 'profile' | 'moderation';
+export type EventVisibility = 'public' | 'private' | 'community';
+export type EventMode = 'online' | 'in_person';
+export type EventRecurrence = 'none' | 'daily' | 'weekly' | 'monthly';
+export type EventStatus = 'scheduled' | 'live' | 'ended' | 'cancelled';
+export type EventRsvpStatus = 'going' | 'interested' | 'not_going' | 'waitlist' | 'invited';
+
+export interface EventHost {
+  event_id: string;
+  user_id: string;
+  role: 'host' | 'co_host';
+  added_at: string;
+  profile?: Pick<Profile, 'id' | 'full_name' | 'username' | 'avatar_url'>;
+}
+
+export interface EventRsvp {
+  event_id: string;
+  user_id: string;
+  status: EventRsvpStatus;
+  remind_enabled: boolean;
+  responded_at: string;
+  profile?: Pick<Profile, 'id' | 'full_name' | 'username' | 'avatar_url'>;
+}
+
+export interface EventComment {
+  id: string;
+  event_id: string;
+  user_id: string;
+  content: string;
+  deleted_at: string | null;
+  created_at: string;
+  author?: Pick<Profile, 'id' | 'full_name' | 'username' | 'avatar_url'>;
+}
+
+export interface BuzzEvent {
+  id: string;
+  creator_id: string;
+  community_id: string | null;
+  conversation_id: string | null;
+  title: string;
+  description: string;
+  cover_url: string | null;
+  cover_color: string;
+  visibility: EventVisibility;
+  event_mode: EventMode;
+  location: string;
+  starts_at: string;
+  ends_at: string;
+  recurrence: EventRecurrence;
+  capacity: number | null;
+  room_enabled: boolean;
+  room_id: string | null;
+  status: EventStatus;
+  created_at: string;
+  updated_at: string;
+  community?: { id: string; name: string } | null;
+  hosts: EventHost[];
+  rsvps: EventRsvp[];
+}
+
+export type RailTab = 'chats' | 'hub' | 'buzz' | 'calls' | 'profile' | 'moderation';

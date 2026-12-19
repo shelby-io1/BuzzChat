@@ -10,6 +10,7 @@ import { chatControlService } from '../services/chatControlService';
 import { communityService } from '../services/communityService';
 import { contactService } from '../services/contactService';
 import { conversationService } from '../services/conversationService';
+import { eventService } from '../services/eventService';
 import { messageService } from '../services/messageService';
 import {
   isWithinDndWindow,
@@ -21,6 +22,8 @@ import {
   ConversationListPane,
   type ChatListViewMode,
 } from '../components/workspace/ConversationListPane';
+import { HubPane, type HubFilter } from '../components/workspace/HubPane';
+import { EventDetailPanel } from '../components/workspace/EventDetailPanel';
 import { CallsPane } from '../components/workspace/CallsPane';
 import { BuzzPane } from '../components/workspace/BuzzPane';
 import { SearchPane } from '../components/workspace/SearchPane';
@@ -32,6 +35,7 @@ import { CallModal } from '../components/modals/CallModal';
 import { ChatListsModal } from '../components/modals/ChatListsModal';
 import { ChatLockPinModal } from '../components/modals/ChatLockPinModal';
 import { CreateCommunityModal } from '../components/modals/CreateCommunityModal';
+import { CreateBuzzEventModal } from '../components/modals/CreateBuzzEventModal';
 import { ForwardMessageModal } from '../components/modals/ForwardMessageModal';
 import { MediaLightbox } from '../components/modals/MediaLightbox';
 import { NewChatModal } from '../components/modals/NewChatModal';
@@ -52,11 +56,15 @@ import { getConversationDisplay } from '../utils/conversationHelpers';
 import type {
   AppNotification,
   Attachment,
+  BuzzEvent,
   BuzzPost,
   ChatList,
   Community,
   Contact,
   Conversation,
+  EventMode,
+  EventRecurrence,
+  EventVisibility,
   GroupKind,
   Message,
   MessageReaction,
@@ -75,12 +83,14 @@ interface WorkspacePageProps {
   initialTab?: RailTab;
   initialProfileSection?: 'profile' | 'settings';
   initialShowArchived?: boolean;
+  initialOpenFindPeople?: boolean;
 }
 
 export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   initialTab = 'chats',
   initialProfileSection = 'profile',
   initialShowArchived = false,
+  initialOpenFindPeople = false,
 }) => {
   const { user, profile, settings, updateUserSettings, signOut } = useAuth();
   const { showToast } = useToast();
@@ -94,6 +104,17 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const currentUserId = user?.id ?? '';
 
   const [activeTab, setActiveTab] = useState<RailTab>(initialTab);
+  const [findPeopleOpen, setFindPeopleOpen] = useState<boolean>(initialOpenFindPeople);
+  const [findPeopleQuery, setFindPeopleQuery] = useState<string>(initialSearchParam);
+  const [hubFilter, setHubFilter] = useState<HubFilter>('all');
+  const [events, setEvents] = useState<BuzzEvent[]>([]);
+  const [loadingEvents, setLoadingEvents] = useState(false);
+  const [eventsMissingTable, setEventsMissingTable] = useState(false);
+  const [activeEventId, setActiveEventId] = useState<string | null>(null);
+  const [createEventModal, setCreateEventModal] = useState<{
+    open: boolean;
+    communityId: string | null;
+  }>({ open: false, communityId: null });
   const [chatViewMode, setChatViewMode] = useState<ChatListViewMode>(
     initialShowArchived ? 'archived' : 'chats'
   );
@@ -223,19 +244,51 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const totalUnread = useMemo(
     () =>
       conversations.reduce((acc, c) => {
+        if (c.type !== 'direct') return acc;
         const myMem = c.members.find((m) => m.user_id === currentUserId);
         if (myMem?.is_archived || myMem?.is_locked) return acc;
-        if (
-          c.type === 'direct' &&
-          c.request_status === 'pending' &&
-          c.requested_by !== currentUserId
-        ) {
+        if (c.request_status === 'pending' && c.requested_by !== currentUserId) {
           return acc + 1;
         }
         return acc + c.unread_count;
       }, 0),
     [conversations, currentUserId]
   );
+
+  const hubUnread = useMemo(
+    () =>
+      conversations.reduce((acc, c) => {
+        if (c.type !== 'group') return acc;
+        const myMem = c.members.find((m) => m.user_id === currentUserId);
+        if (myMem?.is_archived || myMem?.is_locked) return acc;
+        return acc + c.unread_count;
+      }, 0),
+    [conversations, currentUserId]
+  );
+
+  const activeEvent = useMemo(
+    () => (activeEventId ? events.find((e) => e.id === activeEventId) ?? null : null),
+    [events, activeEventId]
+  );
+
+  const loadEvents = useCallback(async () => {
+    if (!currentUserId) return;
+    setLoadingEvents(true);
+    try {
+      const res = await eventService.listEvents();
+      setEvents(res.events);
+      setEventsMissingTable(res.missingTable);
+    } catch (err) {
+      console.error('Failed to load Buzz Events:', err);
+    } finally {
+      setLoadingEvents(false);
+    }
+  }, [currentUserId]);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    void loadEvents();
+  }, [currentUserId, loadEvents]);
 
   const adminGroups = useMemo(
     () =>
@@ -1269,18 +1322,22 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 
   const handleSelectTab = (tab: RailTab) => {
     setActiveTab(tab);
+    setFindPeopleOpen(false);
+    if (tab !== 'hub') {
+      setActiveEventId(null);
+    }
     if (tab !== 'chats') {
       setLockedUnlocked(false);
     }
     if (tab === 'chats') {
       setChatViewMode('chats');
       navigate('/app');
+    } else if (tab === 'hub') {
+      navigate('/app/hub');
     } else if (tab === 'buzz') {
       navigate('/app/buzz');
     } else if (tab === 'calls') {
       navigate('/app/calls');
-    } else if (tab === 'search') {
-      navigate('/app/search');
     } else if (tab === 'moderation') {
       navigate('/app/moderation');
     } else if (tab === 'profile') {
@@ -1347,9 +1404,17 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 
   const handleSelectConversation = (conversationId: string, jumpId?: string) => {
     setInspectedProfile(null);
+    setActiveEventId(null);
+    setFindPeopleOpen(false);
     if (jumpId) setJumpTargetMessageId(jumpId);
-    setActiveTab('chats');
-    navigate(`/app/chat/${conversationId}`);
+    const target = conversationsRef.current.find((c) => c.id === conversationId);
+    if (target?.type === 'group') {
+      setActiveTab('hub');
+      navigate(`/app/hub/${conversationId}`);
+    } else {
+      setActiveTab('chats');
+      navigate(`/app/chat/${conversationId}`);
+    }
   };
 
   const handleStartDirectChat = async (targetUserId: string) => {
@@ -1380,9 +1445,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     try {
       const convId = await conversationService.createGroupConversation(params);
       await Promise.all([loadConversations(), loadChatControls()]);
-      setActiveTab('chats');
-      setChatViewMode('chats');
-      navigate(`/app/chat/${convId}`);
+      setActiveTab('hub');
+      setActiveEventId(null);
+      navigate(`/app/hub/${convId}`);
       const label =
         params.groupKind === 'anonymous'
           ? 'Anonymous group'
@@ -1408,8 +1473,10 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     try {
       await communityService.createCommunity(params);
       await Promise.all([loadConversations(), loadChatControls()]);
-      setActiveTab('chats');
-      setChatViewMode('chats');
+      setActiveTab('hub');
+      setHubFilter('communities');
+      setActiveEventId(null);
+      navigate('/app/hub');
       showToast(`Community "${params.name}" created.`, 'success');
     } catch (err: unknown) {
       showToast(
@@ -1418,6 +1485,30 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       );
       throw err;
     }
+  };
+
+  const handleCreateEvent = async (params: {
+    title: string;
+    description: string;
+    visibility: EventVisibility;
+    eventMode: EventMode;
+    location: string;
+    startsAt: string;
+    endsAt: string;
+    recurrence: EventRecurrence;
+    capacity: number | null;
+    communityId: string | null;
+    coverColor: string;
+    roomEnabled: boolean;
+    inviteUserIds: string[];
+  }) => {
+    const eventId = await eventService.createEvent(params);
+    await loadEvents();
+    setActiveTab('hub');
+    setHubFilter('events');
+    setActiveEventId(eventId);
+    navigate('/app/hub');
+    showToast(`Event "${params.title}" created!`, 'success');
   };
 
   const handleUpdateAnonymousIdentity = async (params: {
@@ -2362,6 +2453,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             activeTab={activeTab}
             onSelectTab={handleSelectTab}
             totalUnread={totalUnread}
+            hubUnread={hubUnread}
             notificationsUnread={unreadNotificationsCount}
             onOpenNotifications={() => setNotificationsOpen(true)}
             showModerationTab={canAccessModeration}
@@ -2370,66 +2462,125 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           />
         </div>
 
-        {/* Left Sidebar Pane (expands full-width on Buzz/Moderation tabs, hidden on mobile when a chat is active) */}
+        {/* Left Sidebar Pane (expands full-width on Buzz/Moderation tabs, hidden on mobile when a chat or event is active) */}
         <aside
           aria-label={
             activeTab === 'buzz'
               ? 'Buzz timeline'
               : activeTab === 'moderation'
                 ? 'Moderation dashboard'
-                : 'Workspace sidebar'
+                : activeTab === 'hub'
+                  ? 'Hub sidebar'
+                  : 'Workspace sidebar'
           }
           className={`${
-            activeConversation
+            activeConversation || activeEvent
               ? 'hidden md:flex'
               : 'flex flex-1'
           } ${
-            (activeTab === 'buzz' || activeTab === 'moderation') && !activeConversation
+            (activeTab === 'buzz' || activeTab === 'moderation') && !activeConversation && !activeEvent
               ? 'w-full flex-1'
               : 'w-full md:flex-none md:w-80 lg:w-[340px] shrink-0 md:border-r border-[var(--cf-border)]'
           } flex-col min-h-0`}
         >
           <div className="min-h-0 flex-1 flex flex-col">
-            {activeTab === 'chats' && (
-              <ConversationListPane
-                viewMode={chatViewMode}
-                onChangeViewMode={(next) => {
-                  if (chatViewMode === 'locked' && next !== 'locked') {
-                    setLockedUnlocked(false);
+            {activeTab === 'chats' &&
+              (findPeopleOpen ? (
+                <SearchPane
+                  currentUserId={currentUserId}
+                  initialQuery={findPeopleQuery}
+                  conversations={conversations}
+                  onlineUserIds={onlineUserIds}
+                  onStartDirectChat={handleStartDirectChat}
+                  onOpenConversation={handleSelectConversation}
+                  onOpenShareHandle={() => setShareHandleOpen(true)}
+                  onBack={() => setFindPeopleOpen(false)}
+                  onInspectProfile={(p) => {
+                    setInspectedProfile(p);
+                    setInfoOpen(true);
+                    if (activeConversationId) navigate('/app');
+                  }}
+                />
+              ) : (
+                <ConversationListPane
+                  viewMode={chatViewMode}
+                  onChangeViewMode={(next) => {
+                    if (chatViewMode === 'locked' && next !== 'locked') {
+                      setLockedUnlocked(false);
+                    }
+                    setChatViewMode(next);
+                  }}
+                  onRequestOpenLocked={handleRequestOpenLocked}
+                  onRelockChats={handleRelockChats}
+                  conversations={conversations}
+                  chatLists={chatLists}
+                  blockedUserIds={blockedUserIds}
+                  contactsMap={contactsMap}
+                  currentUserId={currentUserId}
+                  activeConversationId={activeConversationId}
+                  onlineUserIds={onlineUserIds}
+                  typingByConversation={typingListMap}
+                  loading={loadingConversations}
+                  searchQuery={searchQuery}
+                  onSearchChange={setSearchQuery}
+                  messageSearchResults={messageSearchResults}
+                  searchingMessages={searchingMessages}
+                  onSelectConversation={handleSelectConversation}
+                  onStartDirectChat={handleStartDirectChat}
+                  onInspectProfile={(p) => {
+                    setInspectedProfile(p);
+                    setInfoOpen(true);
+                    if (activeConversationId) navigate('/app');
+                  }}
+                  onOpenTab={(targetTab) => handleSelectTab(targetTab)}
+                  onOpenFindPeople={() => {
+                    setFindPeopleQuery('');
+                    setFindPeopleOpen(true);
+                  }}
+                  notificationsUnread={unreadNotificationsCount}
+                  onOpenNotifications={() => setNotificationsOpen(true)}
+                  onOpenInfo={(convId) => {
+                    handleSelectConversation(convId);
+                    setInfoOpen(true);
+                  }}
+                  onNewChat={() => setNewChatOpen(true)}
+                  onTogglePin={handleTogglePin}
+                  onToggleFavorite={handleToggleFavorite}
+                  onOpenAddToList={setConversationForList}
+                  onToggleMute={handleToggleMute}
+                  onToggleArchive={handleToggleArchive}
+                  onToggleLock={handleToggleLock}
+                  onRequestClearChat={setConversationToClear}
+                  onToggleBlockUser={(uid, name, blocked) =>
+                    void handleToggleBlockUser(uid, name, blocked)
                   }
-                  setChatViewMode(next);
-                }}
-                onRequestOpenLocked={handleRequestOpenLocked}
-                onRelockChats={handleRelockChats}
+                  onRequestDeleteConversation={setConversationToDelete}
+                />
+              ))}
+
+            {activeTab === 'hub' && (
+              <HubPane
                 conversations={conversations}
                 communities={communities}
-                chatLists={chatLists}
-                blockedUserIds={blockedUserIds}
+                events={events}
+                eventsMissingTable={eventsMissingTable}
+                loading={loadingConversations}
+                loadingEvents={loadingEvents}
+                activeConversationId={activeConversationId}
+                activeEventId={activeEventId}
                 contactsMap={contactsMap}
                 currentUserId={currentUserId}
-                activeConversationId={activeConversationId}
-                onlineUserIds={onlineUserIds}
-                typingByConversation={typingListMap}
-                loading={loadingConversations}
-                searchQuery={searchQuery}
-                onSearchChange={setSearchQuery}
-                messageSearchResults={messageSearchResults}
-                searchingMessages={searchingMessages}
-                onSelectConversation={handleSelectConversation}
-                onStartDirectChat={handleStartDirectChat}
-                onInspectProfile={(p) => {
-                  setInspectedProfile(p);
-                  setInfoOpen(true);
-                  if (activeConversationId) navigate('/app');
+                initialFilter={hubFilter}
+                onSelectConversation={(convId) => {
+                  setInspectedProfile(null);
+                  setActiveEventId(null);
+                  navigate(`/app/hub/${convId}`);
                 }}
-                onOpenTab={(targetTab) => handleSelectTab(targetTab)}
-                notificationsUnread={unreadNotificationsCount}
-                onOpenNotifications={() => setNotificationsOpen(true)}
-                onOpenInfo={(convId) => {
-                  handleSelectConversation(convId);
-                  setInfoOpen(true);
+                onSelectEvent={(eventId) => {
+                  setInspectedProfile(null);
+                  setActiveEventId(eventId);
+                  if (activeConversationId) navigate('/app/hub');
                 }}
-                onNewChat={() => setNewChatOpen(true)}
                 onOpenNewSpace={(kind, community) =>
                   setNewGroupModal({
                     open: true,
@@ -2438,17 +2589,12 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   })
                 }
                 onOpenNewCommunity={() => setNewCommunityOpen(true)}
-                onTogglePin={handleTogglePin}
-                onToggleFavorite={handleToggleFavorite}
-                onOpenAddToList={setConversationForList}
-                onToggleMute={handleToggleMute}
-                onToggleArchive={handleToggleArchive}
-                onToggleLock={handleToggleLock}
-                onRequestClearChat={setConversationToClear}
-                onToggleBlockUser={(uid, name, blocked) =>
-                  void handleToggleBlockUser(uid, name, blocked)
+                onOpenCreateEvent={(communityId) =>
+                  setCreateEventModal({
+                    open: true,
+                    communityId: communityId ?? null,
+                  })
                 }
-                onRequestDeleteConversation={setConversationToDelete}
               />
             )}
 
@@ -2463,8 +2609,10 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 onReplyToStatus={handleReplyToStatus}
                 onShareBuzzToConversation={handleShareBuzzToConversation}
                 onOpenUserSearch={(uname) => {
-                  setActiveTab('search');
-                  navigate(`/app/search?u=${encodeURIComponent(uname)}`);
+                  setActiveTab('chats');
+                  setFindPeopleQuery(uname);
+                  setFindPeopleOpen(true);
+                  navigate('/app');
                 }}
                 onStartDirectChat={handleStartDirectChat}
               />
@@ -2542,23 +2690,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               />
             )}
 
-            {activeTab === 'search' && (
-              <SearchPane
-                currentUserId={currentUserId}
-                initialQuery={initialSearchParam}
-                conversations={conversations}
-                onlineUserIds={onlineUserIds}
-                onStartDirectChat={handleStartDirectChat}
-                onOpenConversation={handleSelectConversation}
-                onOpenShareHandle={() => setShareHandleOpen(true)}
-                onInspectProfile={(p) => {
-                  setInspectedProfile(p);
-                  setInfoOpen(true);
-                  if (activeConversationId) navigate('/app/search');
-                }}
-              />
-            )}
-
             {activeTab === 'moderation' && (
               <ModerationPane
                 currentProfile={profile}
@@ -2600,6 +2731,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               activeTab={activeTab}
               onSelectTab={handleSelectTab}
               totalUnread={totalUnread}
+              hubUnread={hubUnread}
               notificationsUnread={unreadNotificationsCount}
               onOpenNotifications={() => setNotificationsOpen(true)}
               showModerationTab={canAccessModeration}
@@ -2609,10 +2741,10 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           </div>
         </aside>
 
-        {/* Center Conversation Panel */}
+        {/* Center Conversation or Event Panel */}
         <main
           className={`${
-            activeConversation
+            activeConversation || activeEvent
               ? 'flex'
               : activeTab === 'buzz' || activeTab === 'moderation'
                 ? 'hidden'
@@ -2639,7 +2771,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               openSearchSignal={inChatSearchSignal}
               jumpTargetMessageId={jumpTargetMessageId}
               onClearJumpTarget={() => setJumpTargetMessageId(null)}
-              onBackMobile={() => navigate('/app')}
+              onBackMobile={() =>
+                navigate(activeTab === 'hub' ? '/app/hub' : '/app')
+              }
               onToggleInfo={() => {
                 setInfoDrawerTab('overview');
                 setInfoOpen((prev) => !prev);
@@ -2736,6 +2870,19 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 void handleToggleBlockUser(peer.id, activeDisplay.title, true);
               }}
               onStartCall={handleStartActiveCall}
+            />
+          ) : activeEvent ? (
+            <EventDetailPanel
+              event={activeEvent}
+              currentUserId={currentUserId}
+              contacts={contacts}
+              onBackMobile={() => setActiveEventId(null)}
+              onRefreshEvents={loadEvents}
+              onOpenRoomsTab={() => {
+                setActiveEventId(null);
+                setActiveTab('calls');
+                navigate('/app/calls');
+              }}
             />
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
@@ -3047,6 +3194,11 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           setNotificationsOpen(false);
           if (notif.conversation_id) {
             handleSelectConversation(notif.conversation_id);
+          } else if (notif.type === 'event_invite') {
+            setActiveTab('hub');
+            setHubFilter('events');
+            if (notif.entity_id) setActiveEventId(notif.entity_id);
+            navigate('/app/hub');
           } else if (notif.type === 'support_feedback' && canAccessModeration) {
             setActiveTab('moderation');
             navigate('/app/moderation');
@@ -3072,6 +3224,15 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           await notificationService.deleteNotification(id);
           setNotifications((prev) => prev.filter((n) => n.id !== id));
         }}
+      />
+
+      <CreateBuzzEventModal
+        open={createEventModal.open}
+        communities={communities}
+        contacts={contacts}
+        defaultCommunityId={createEventModal.communityId}
+        onClose={() => setCreateEventModal({ open: false, communityId: null })}
+        onCreate={handleCreateEvent}
       />
 
       {reportModalState && (
