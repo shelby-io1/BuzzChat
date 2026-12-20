@@ -168,10 +168,23 @@ export const HubPane: React.FC<HubPaneProps> = ({
     });
   }, [communities, filter, q, spacesByCommunity]);
 
+  const subEventCountByParentId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const ev of events) {
+      if (ev.parent_event_id) {
+        counts.set(ev.parent_event_id, (counts.get(ev.parent_event_id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [events]);
+
   const filteredEvents = useMemo(() => {
     if (filter !== 'all' && filter !== 'events') return [];
     const now = Date.now();
     return events.filter((ev) => {
+      // Hide nested sub-events from top-level feed unless searching
+      if (ev.parent_event_id && !q) return false;
+
       const isPast = new Date(ev.ends_at).getTime() < now;
       const myRsvp = ev.rsvps.find((r) => r.user_id === currentUserId);
       const isHost =
@@ -354,9 +367,16 @@ export const HubPane: React.FC<HubPaneProps> = ({
             {timeStr} · {ev.community?.name || (ev.event_mode === 'online' ? 'Buzz Room' : ev.location)}
           </p>
           <div className="flex items-center justify-between pt-1">
-            <span className="tabular-nums text-[11px] text-[var(--cf-muted)]">
-              {goingCount} going
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="tabular-nums text-[11px] text-[var(--cf-muted)]">
+                {goingCount} going
+              </span>
+              {(subEventCountByParentId.get(ev.id) ?? 0) > 0 && (
+                <span className="rounded-full bg-[var(--cf-accent)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--cf-accent)]">
+                  {subEventCountByParentId.get(ev.id)} Sub-Events
+                </span>
+              )}
+            </div>
             {ev.status === 'cancelled' ? (
               <span className="rounded-full bg-[var(--cf-danger-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--cf-danger)]">
                 Cancelled

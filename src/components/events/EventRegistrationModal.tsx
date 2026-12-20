@@ -18,10 +18,18 @@ export const EventRegistrationModal: React.FC<EventRegistrationModalProps> = ({
   onClose,
   onSubmit,
 }) => {
-  const fields =
+  const baseFields =
     event.registration_fields && event.registration_fields.length > 0
       ? event.registration_fields
       : DEFAULT_REGISTRATION_FIELDS;
+
+  const fields = event.team_registration_enabled
+    ? [
+        { key: 'team_name', label: 'Team / Squad Name', required: true },
+        { key: 'teammates', label: 'Teammates (Names or @usernames)', required: false },
+        ...baseFields,
+      ]
+    : baseFields;
 
   const [values, setValues] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState('');

@@ -3056,10 +3056,12 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           ) : activeEvent ? (
             <EventDetailPanel
               event={activeEvent}
+              allEvents={events}
               currentUserId={currentUserId}
               contacts={contacts}
               onBackMobile={() => setActiveEventId(null)}
               onRefreshEvents={loadEvents}
+              onSelectEvent={(eventId) => setActiveEventId(eventId)}
               onLaunchOrJoinRoom={handleLaunchOrJoinEventRoom}
               onOpenConversation={async (conversationId) => {
                 await loadConversations();

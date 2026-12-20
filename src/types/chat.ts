@@ -484,6 +484,42 @@ export type EventMode = 'online' | 'in_person';
 export type EventRecurrence = 'none' | 'daily' | 'weekly' | 'monthly';
 export type EventStatus = 'scheduled' | 'live' | 'ended' | 'cancelled';
 export type EventRsvpStatus = 'going' | 'interested' | 'not_going' | 'waitlist' | 'invited';
+export type EventCategory =
+  | 'general'
+  | 'festival'
+  | 'competition'
+  | 'hackathon'
+  | 'gaming'
+  | 'workshop'
+  | 'stall'
+  | 'activity'
+  | 'session';
+
+export type EventStallCategory =
+  | 'food'
+  | 'fun_activity'
+  | 'merch'
+  | 'sponsor_booth'
+  | 'gaming_zone'
+  | 'info'
+  | 'other';
+
+export type EventStallStatus = 'requested' | 'approved' | 'paid' | 'setup_done';
+
+export interface EventStall {
+  id: string;
+  event_id: string;
+  name: string;
+  category: EventStallCategory;
+  booth_number: string;
+  owner_name: string;
+  owner_contact: string;
+  fee_amount: number;
+  status: EventStallStatus;
+  notes: string;
+  created_by: string;
+  created_at: string;
+}
 
 export interface EventRegistrationField {
   key: string;
@@ -794,6 +830,11 @@ export interface BuzzEvent {
   total_budget?: number;
   contingency_percent?: number;
   currency?: string;
+  parent_event_id?: string | null;
+  event_category?: EventCategory;
+  entry_fee?: number;
+  prize_pool?: string;
+  team_registration_enabled?: boolean;
   created_at: string;
   updated_at: string;
   community?: { id: string; name: string } | null;

@@ -23,6 +23,7 @@ import {
   ShieldOff,
   Star,
   Trash2,
+  Trophy,
   UserPlus,
   Users,
   XCircle,
@@ -39,6 +40,7 @@ import { EventPlanningTab } from '../events/EventPlanningTab';
 import { EventRegistrationModal } from '../events/EventRegistrationModal';
 import { EventRegistrationsTab } from '../events/EventRegistrationsTab';
 import { EventScheduleTab } from '../events/EventScheduleTab';
+import { EventSubEventsTab } from '../events/EventSubEventsTab';
 import { EventTeamsTab } from '../events/EventTeamsTab';
 import { useToast } from '../../contexts/ToastContext';
 import { formatConversationDate } from '../../utils/formatters';
@@ -50,6 +52,7 @@ import type {
   EventBudgetCategory,
   EventBudgetItem,
   EventBudgetStatus,
+  EventCategory,
   EventComment,
   EventDocument,
   EventDocumentCategory,
@@ -60,6 +63,7 @@ import type {
   EventIncident,
   EventIncidentSeverity,
   EventIncidentStatus,
+  EventMode,
   EventPassTier,
   EventRegistration,
   EventScheduleItem,
@@ -67,6 +71,9 @@ import type {
   EventSponsor,
   EventSponsorStatus,
   EventSponsorTier,
+  EventStall,
+  EventStallCategory,
+  EventStallStatus,
   EventTask,
   EventTaskPriority,
   EventTaskStatus,
@@ -79,26 +86,30 @@ import type {
 
 interface EventDetailPanelProps {
   event: BuzzEvent;
+  allEvents?: BuzzEvent[];
   currentUserId: string;
   contacts: Contact[];
   onBackMobile: () => void;
   onRefreshEvents: () => Promise<void>;
+  onSelectEvent?: (eventId: string) => void;
   onLaunchOrJoinRoom?: (event: BuzzEvent) => Promise<void>;
   onOpenConversation?: (conversationId: string) => Promise<void>;
 }
 
 export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
   event,
+  allEvents = [],
   currentUserId,
   contacts,
   onBackMobile,
   onRefreshEvents,
+  onSelectEvent,
   onLaunchOrJoinRoom,
   onOpenConversation,
 }) => {
   const { showToast } = useToast();
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'registrations' | 'schedule' | 'guests' | 'teams' | 'planning'
+    'overview' | 'subevents' | 'registrations' | 'schedule' | 'guests' | 'teams' | 'planning'
   >('overview');
   const [comments, setComments] = useState<EventComment[]>([]);
   const [loadingComments, setLoadingComments] = useState(true);
@@ -128,6 +139,8 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
   const [documents, setDocuments] = useState<EventDocument[]>([]);
   const [incidents, setIncidents] = useState<EventIncident[]>([]);
   const [feedback, setFeedback] = useState<EventFeedback[]>([]);
+  const [stalls, setStalls] = useState<EventStall[]>([]);
+  const [festivalMissingMigration, setFestivalMissingMigration] = useState(false);
 
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [myPassModalOpen, setMyPassModalOpen] = useState(false);
@@ -147,11 +160,12 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
 
   const loadCorporateData = useCallback(async () => {
     try {
-      const [teamRes, regRes, taskList, proRes] = await Promise.all([
+      const [teamRes, regRes, taskList, proRes, stallRes] = await Promise.all([
         eventService.listTeams(event.id),
         eventService.listRegistrations(event.id),
         eventService.listTasks(event.id),
         eventService.listProSuite(event.id),
+        eventService.listStalls(event.id),
       ]);
       if (teamRes.missingTable || regRes.missingTable) {
         setCorporateMissingMigration(true);
@@ -175,9 +189,16 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
       setDocuments(proRes.documents);
       setIncidents(proRes.incidents);
       setFeedback(proRes.feedback);
+      setFestivalMissingMigration(stallRes.missingTable);
+      setStalls(stallRes.stalls);
     } catch (err) {
       console.error('Failed to load event operations data:', err);
     }
+  }, [event.id]);
+
+  // Reset tab to overview when switching between parent festival and sub-events
+  useEffect(() => {
+    setActiveTab('overview');
   }, [event.id]);
 
   useEffect(() => {
@@ -259,6 +280,19 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
   );
 
   const isStaff = isHost || myTeams.length > 0;
+
+  const parentEvent = useMemo(
+    () =>
+      event.parent_event_id
+        ? allEvents.find((e) => e.id === event.parent_event_id) ?? null
+        : null,
+    [allEvents, event.parent_event_id]
+  );
+
+  const subEvents = useMemo(
+    () => allEvents.filter((e) => e.parent_event_id === event.id),
+    [allEvents, event.id]
+  );
 
   const canViewRoster = useMemo(
     () =>
@@ -920,6 +954,67 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
     }
   };
 
+  // Festival Sub-Events & Stalls Handlers (Migration 011)
+  const handleCreateSubEvent = async (params: {
+    title: string;
+    description: string;
+    eventCategory: EventCategory;
+    eventMode: EventMode;
+    location: string;
+    startsAt: string | null;
+    endsAt: string | null;
+    capacity: number | null;
+    entryFee: number;
+    prizePool: string;
+    teamRegistrationEnabled: boolean;
+    requireApproval: boolean;
+  }) => {
+    try {
+      await eventService.createSubEvent(event.id, params);
+      await onRefreshEvents();
+      showToast(`Sub-event "${params.title}" created!`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to create sub-event.', 'error');
+    }
+  };
+
+  const handleAddStall = async (params: {
+    name: string;
+    category: EventStallCategory;
+    boothNumber: string;
+    ownerName: string;
+    ownerContact: string;
+    feeAmount: number;
+    status: EventStallStatus;
+    notes: string;
+  }) => {
+    try {
+      await eventService.addStall(event.id, params);
+      await loadCorporateData();
+      showToast(`Added "${params.name}" to Stalls & Zones.`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to add stall.', 'error');
+    }
+  };
+
+  const handleUpdateStallStatus = async (stallId: string, status: EventStallStatus) => {
+    try {
+      await eventService.updateStallStatus(stallId, status);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to update stall.', 'error');
+    }
+  };
+
+  const handleDeleteStall = async (stallId: string) => {
+    try {
+      await eventService.deleteStall(stallId);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to delete stall.', 'error');
+    }
+  };
+
   const capacityPercent =
     event.capacity && event.capacity > 0
       ? Math.min(100, Math.round((goingRsvps.length / event.capacity) * 100))
@@ -976,6 +1071,36 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
         <h1 className="mt-4 font-serif-editorial text-2xl sm:text-3xl font-semibold leading-tight">
           {event.title}
         </h1>
+
+        {(parentEvent || event.prize_pool || Number(event.entry_fee) > 0 || event.team_registration_enabled) && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+            {parentEvent && onSelectEvent && (
+              <button
+                type="button"
+                onClick={() => onSelectEvent(parentEvent.id)}
+                className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1 font-semibold text-[#F5F0E5] hover:bg-white/25 transition-colors"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Part of {parentEvent.title}</span>
+              </button>
+            )}
+            {event.team_registration_enabled && (
+              <span className="rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold">
+                Squad / Team Event
+              </span>
+            )}
+            {Number(event.entry_fee) > 0 && (
+              <span className="rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold">
+                Entry Fee: {event.currency || 'USD'} {Number(event.entry_fee).toLocaleString()}
+              </span>
+            )}
+            {event.prize_pool && (
+              <span className="rounded-full bg-amber-400/25 px-2.5 py-1 text-[11px] font-semibold text-amber-200">
+                🏆 Prize: {event.prize_pool}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Main Content */}
@@ -1270,6 +1395,32 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
             <span>Overview</span>
           </button>
 
+          {!event.parent_event_id && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('subevents')}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                activeTab === 'subevents'
+                  ? 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                  : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]'
+              }`}
+            >
+              <Trophy className="h-3.5 w-3.5" />
+              <span>Sub-Events &amp; Stalls</span>
+              {subEvents.length + stalls.length > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
+                    activeTab === 'subevents'
+                      ? 'bg-white/20 text-[var(--cf-accent-ink)]'
+                      : 'bg-[var(--cf-surface)] text-[var(--cf-ink)]'
+                  }`}
+                >
+                  {subEvents.length + stalls.length}
+                </span>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setActiveTab('registrations')}
@@ -1394,6 +1545,30 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
               </p>
             </div>
           )}
+
+        {activeTab === 'subevents' && festivalMissingMigration && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-[var(--cf-ink)] space-y-1">
+            <p className="font-semibold">Festival Sub-Events &amp; Stalls Migration Needed (011)</p>
+            <p className="text-[var(--cf-muted)]">
+              Run <code className="font-mono text-[var(--cf-ink)]">supabase/migrations/011_event_subevents_and_stalls.sql</code> in your Supabase SQL Editor to enable Sub-Events (Hackathon, Robo War, Gaming) and Food Stalls / Fun Zones.
+            </p>
+          </div>
+        )}
+
+        {activeTab === 'subevents' && !festivalMissingMigration && (
+          <EventSubEventsTab
+            parentEvent={event}
+            subEvents={subEvents}
+            stalls={stalls}
+            isHost={isHost}
+            isStaff={isStaff}
+            onSelectEvent={(id) => onSelectEvent?.(id)}
+            onCreateSubEvent={handleCreateSubEvent}
+            onAddStall={handleAddStall}
+            onUpdateStallStatus={handleUpdateStallStatus}
+            onDeleteStall={handleDeleteStall}
+          />
+        )}
 
         {/* Tab 2: Registration & Check-In */}
         {activeTab === 'registrations' && !corporateMissingMigration && (

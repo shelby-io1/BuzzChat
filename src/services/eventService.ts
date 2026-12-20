@@ -6,6 +6,7 @@ import type {
   EventBudgetCategory,
   EventBudgetItem,
   EventBudgetStatus,
+  EventCategory,
   EventCheckInResult,
   EventComment,
   EventDocument,
@@ -29,6 +30,9 @@ import type {
   EventSponsor,
   EventSponsorStatus,
   EventSponsorTier,
+  EventStall,
+  EventStallCategory,
+  EventStallStatus,
   EventTask,
   EventTaskPriority,
   EventTaskStatus,
@@ -901,6 +905,115 @@ export const eventService = {
       p_event_id: eventId,
       p_rating: rating,
       p_comment: comment.trim(),
+    });
+    if (error) throw error;
+  },
+
+  // ---------------------------------------------------------------------------
+  // Festival Sub-Events & Stalls (Migration 011)
+  // ---------------------------------------------------------------------------
+
+  async createSubEvent(
+    parentEventId: string,
+    params: {
+      title: string;
+      description?: string;
+      eventCategory: EventCategory;
+      eventMode: EventMode;
+      location?: string;
+      startsAt?: string | null;
+      endsAt?: string | null;
+      capacity?: number | null;
+      entryFee?: number;
+      prizePool?: string;
+      teamRegistrationEnabled?: boolean;
+      requireApproval?: boolean;
+      coverColor?: string | null;
+    }
+  ): Promise<string> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('create_buzz_sub_event', {
+      p_parent_event_id: parentEventId,
+      p_title: params.title.trim(),
+      p_description: (params.description ?? '').trim(),
+      p_event_category: params.eventCategory,
+      p_event_mode: params.eventMode,
+      p_location: (params.location ?? '').trim(),
+      p_starts_at: params.startsAt ?? null,
+      p_ends_at: params.endsAt ?? null,
+      p_capacity: params.capacity ?? null,
+      p_entry_fee: params.entryFee ?? 0,
+      p_prize_pool: (params.prizePool ?? '').trim(),
+      p_team_registration_enabled: params.teamRegistrationEnabled ?? false,
+      p_require_approval: params.requireApproval ?? false,
+      p_cover_color: params.coverColor ?? null,
+    });
+    if (error) throw error;
+    return data as string;
+  },
+
+  async listStalls(
+    eventId: string
+  ): Promise<{ stalls: EventStall[]; missingTable: boolean }> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase
+      .from('event_stalls')
+      .select('*')
+      .eq('event_id', eventId)
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      const code = (error as { code?: string }).code;
+      if (code === '42P01' || code === 'PGRST205') {
+        return { stalls: [], missingTable: true };
+      }
+      throw error;
+    }
+    return { stalls: (data ?? []) as EventStall[], missingTable: false };
+  },
+
+  async addStall(
+    eventId: string,
+    params: {
+      name: string;
+      category: EventStallCategory;
+      boothNumber?: string;
+      ownerName?: string;
+      ownerContact?: string;
+      feeAmount?: number;
+      status?: EventStallStatus;
+      notes?: string;
+    }
+  ): Promise<string> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('add_event_stall', {
+      p_event_id: eventId,
+      p_name: params.name.trim(),
+      p_category: params.category,
+      p_booth_number: (params.boothNumber ?? '').trim(),
+      p_owner_name: (params.ownerName ?? '').trim(),
+      p_owner_contact: (params.ownerContact ?? '').trim(),
+      p_fee_amount: params.feeAmount ?? 0,
+      p_status: params.status ?? 'approved',
+      p_notes: (params.notes ?? '').trim(),
+    });
+    if (error) throw error;
+    return data as string;
+  },
+
+  async updateStallStatus(stallId: string, status: EventStallStatus): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('update_event_stall_status', {
+      p_stall_id: stallId,
+      p_status: status,
+    });
+    if (error) throw error;
+  },
+
+  async deleteStall(stallId: string): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('delete_event_stall', {
+      p_stall_id: stallId,
     });
     if (error) throw error;
   },
