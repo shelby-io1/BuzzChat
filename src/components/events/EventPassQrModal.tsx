@@ -111,7 +111,7 @@ export const EventPassQrModal: React.FC<EventPassQrModalProps> = ({
             )}
           </div>
 
-          <div className="mt-3">
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
             <span
               className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${statusBadge.cls}`}
             >
@@ -122,6 +122,11 @@ export const EventPassQrModal: React.FC<EventPassQrModalProps> = ({
               )}
               <span>{statusBadge.label}</span>
             </span>
+            {registration.tier && registration.tier !== 'general' && (
+              <span className="inline-flex items-center rounded-full border border-amber-300/40 bg-amber-400/20 px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-amber-200">
+                {registration.tier}
+              </span>
+            )}
           </div>
         </div>
 

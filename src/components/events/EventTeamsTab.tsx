@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Briefcase,
   Check,
   CheckCircle2,
@@ -7,6 +8,7 @@ import {
   Clock,
   Crown,
   ListTodo,
+  MessageSquare,
   Plus,
   Shield,
   Trash2,
@@ -19,6 +21,9 @@ import { EVENT_TEAM_PRESETS, type EventTeamPreset } from '../../utils/eventPrese
 import type {
   BuzzEvent,
   Contact,
+  EventIncident,
+  EventIncidentSeverity,
+  EventIncidentStatus,
   EventTask,
   EventTaskPriority,
   EventTaskStatus,
@@ -33,7 +38,9 @@ interface EventTeamsTabProps {
   contacts: Contact[];
   teams: EventTeam[];
   tasks: EventTask[];
+  incidents?: EventIncident[];
   isHost: boolean;
+  isStaff?: boolean;
   onCreateTeam: (params: {
     name: string;
     category: EventTeamCategory;
@@ -44,6 +51,7 @@ interface EventTeamsTabProps {
     canCheckin: boolean;
   }) => Promise<void>;
   onDeleteTeam: (teamId: string) => Promise<void>;
+  onOpenTeamChat?: (team: EventTeam) => Promise<void>;
   onUpsertTeamMember: (
     teamId: string,
     userId: string,
@@ -62,6 +70,17 @@ interface EventTeamsTabProps {
   ) => Promise<void>;
   onUpdateTaskStatus: (taskId: string, status: EventTaskStatus) => Promise<void>;
   onDeleteTask: (taskId: string) => Promise<void>;
+  onReportIncident?: (params: {
+    title: string;
+    location: string;
+    details: string;
+    severity: EventIncidentSeverity;
+    assignedTeamId: string | null;
+  }) => Promise<void>;
+  onUpdateIncidentStatus?: (
+    incidentId: string,
+    status: EventIncidentStatus
+  ) => Promise<void>;
 }
 
 const TEAM_COLORS = [
@@ -79,14 +98,19 @@ export const EventTeamsTab: React.FC<EventTeamsTabProps> = ({
   contacts,
   teams,
   tasks,
+  incidents = [],
   isHost,
+  isStaff = false,
   onCreateTeam,
   onDeleteTeam,
+  onOpenTeamChat,
   onUpsertTeamMember,
   onRemoveTeamMember,
   onCreateTask,
   onUpdateTaskStatus,
   onDeleteTask,
+  onReportIncident,
+  onUpdateIncidentStatus,
 }) => {
   const [showCreateTeam, setShowCreateTeam] = useState(false);
   const [teamName, setTeamName] = useState('');
@@ -107,6 +131,35 @@ export const EventTeamsTab: React.FC<EventTeamsTabProps> = ({
   const [taskAssigneeId, setTaskAssigneeId] = useState<string>('');
   const [taskPriority, setTaskPriority] = useState<EventTaskPriority>('medium');
   const [savingTask, setSavingTask] = useState(false);
+
+  const [chatBusyTeamId, setChatBusyTeamId] = useState<string | null>(null);
+  const [showIncidentForm, setShowIncidentForm] = useState(false);
+  const [incTitle, setIncTitle] = useState('');
+  const [incLocation, setIncLocation] = useState('');
+  const [incSeverity, setIncSeverity] = useState<EventIncidentSeverity>('medium');
+  const [incTeamId, setIncTeamId] = useState('');
+  const [savingIncident, setSavingIncident] = useState(false);
+
+  const handleIncidentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onReportIncident || incTitle.trim().length < 2 || savingIncident) return;
+    setSavingIncident(true);
+    try {
+      await onReportIncident({
+        title: incTitle.trim(),
+        location: incLocation.trim(),
+        details: '',
+        severity: incSeverity,
+        assignedTeamId: incTeamId || null,
+      });
+      setIncTitle('');
+      setIncLocation('');
+      setIncTeamId('');
+      setShowIncidentForm(false);
+    } finally {
+      setSavingIncident(false);
+    }
+  };
 
   // Pool of candidate BuzzChat users (contacts + event RSVPs + hosts)
   const candidatePeople = useMemo(() => {
@@ -491,6 +544,30 @@ export const EventTeamsTab: React.FC<EventTeamsTabProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5">
+                    {onOpenTeamChat && (isHost || isTeamMember) && (
+                      <button
+                        type="button"
+                        disabled={chatBusyTeamId === team.id}
+                        onClick={async () => {
+                          setChatBusyTeamId(team.id);
+                          try {
+                            await onOpenTeamChat(team);
+                          } finally {
+                            setChatBusyTeamId(null);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--cf-accent)]/40 bg-[var(--cf-accent)]/10 px-2.5 py-1 text-[11px] font-semibold text-[var(--cf-accent)] hover:bg-[var(--cf-accent)]/20 disabled:opacity-50"
+                      >
+                        <MessageSquare className="h-3 w-3" />
+                        <span>
+                          {chatBusyTeamId === team.id
+                            ? 'Opening...'
+                            : team.chat_conversation_id
+                              ? 'Team Chat'
+                              : 'Start Team Chat'}
+                        </span>
+                      </button>
+                    )}
                     {canManageTeam && (
                       <button
                         type="button"
@@ -824,6 +901,172 @@ export const EventTeamsTab: React.FC<EventTeamsTabProps> = ({
             );
           })}
         </div>
+      )}
+
+      {/* Live On-Site Incident / Issue Desk (Staff & Organizers) */}
+      {(isHost || isStaff) && onReportIncident && (
+        <section className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--cf-ink)]">
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
+                <span>
+                  On-Site Incident &amp; Issue Desk (
+                  {incidents.filter((i) => i.status !== 'resolved').length} open)
+                </span>
+              </h2>
+              <p className="text-[11px] text-[var(--cf-muted)]">
+                Log live venue, AV, security, or crowd issues and dispatch them to a team.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowIncidentForm((p) => !p)}
+              className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Report Issue</span>
+            </button>
+          </div>
+
+          {showIncidentForm && (
+            <form
+              onSubmit={(e) => void handleIncidentSubmit(e)}
+              className="grid gap-2 rounded-xl border border-[var(--cf-border)] bg-[var(--cf-canvas)] p-3 sm:grid-cols-2"
+            >
+              <input
+                type="text"
+                required
+                placeholder="Issue description * (e.g., Mic 2 dead at Main Stage)"
+                value={incTitle}
+                onChange={(e) => setIncTitle(e.target.value)}
+                className="sm:col-span-2 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-1.5 text-xs text-[var(--cf-ink)]"
+              />
+              <input
+                type="text"
+                placeholder="Location (e.g., Gate 2, Hall B)"
+                value={incLocation}
+                onChange={(e) => setIncLocation(e.target.value)}
+                className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-1.5 text-xs text-[var(--cf-ink)]"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={incSeverity}
+                  onChange={(e) => setIncSeverity(e.target.value as EventIncidentSeverity)}
+                  className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2 py-1.5 text-xs text-[var(--cf-ink)]"
+                >
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="critical">Critical</option>
+                </select>
+                <select
+                  value={incTeamId}
+                  onChange={(e) => setIncTeamId(e.target.value)}
+                  className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2 py-1.5 text-xs text-[var(--cf-ink)]"
+                >
+                  <option value="">Assign team</option>
+                  {teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowIncidentForm(false)}
+                  className="rounded-lg px-3 py-1 text-xs text-[var(--cf-muted)]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingIncident || incTitle.trim().length < 2}
+                  className="rounded-lg bg-amber-600 px-3.5 py-1 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {savingIncident ? 'Logging...' : 'Log Incident'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {incidents.length === 0 ? (
+            <p className="text-xs text-[var(--cf-muted)]">
+              All clear — no on-site incidents reported.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {incidents.map((inc) => {
+                const assignedTeam = teams.find((t) => t.id === inc.assigned_team_id);
+                return (
+                  <div
+                    key={inc.id}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                      inc.status === 'resolved'
+                        ? 'border-[var(--cf-border)] bg-[var(--cf-canvas)] opacity-75'
+                        : inc.severity === 'critical' || inc.severity === 'high'
+                          ? 'border-[var(--cf-danger)]/50 bg-[var(--cf-danger-bg)]/40'
+                          : 'border-[var(--cf-border)] bg-[var(--cf-canvas)]'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            inc.severity === 'critical'
+                              ? 'bg-red-600 text-white'
+                              : inc.severity === 'high'
+                                ? 'bg-amber-500/20 text-amber-500'
+                                : 'bg-[var(--cf-surface)] text-[var(--cf-muted)]'
+                          }`}
+                        >
+                          {inc.severity}
+                        </span>
+                        <span
+                          className={`font-semibold ${
+                            inc.status === 'resolved'
+                              ? 'line-through text-[var(--cf-muted)]'
+                              : 'text-[var(--cf-ink)]'
+                          }`}
+                        >
+                          {inc.title}
+                        </span>
+                      </div>
+                      <p className="text-[10.5px] text-[var(--cf-muted)]">
+                        {[
+                          inc.location && `Location: ${inc.location}`,
+                          assignedTeam && `Team: ${assignedTeam.name}`,
+                          inc.reporter?.full_name && `Reported by ${inc.reporter.full_name}`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    </div>
+                    {onUpdateIncidentStatus && (
+                      <select
+                        aria-label="Incident status"
+                        value={inc.status}
+                        onChange={(e) =>
+                          void onUpdateIncidentStatus(
+                            inc.id,
+                            e.target.value as EventIncidentStatus
+                          )
+                        }
+                        className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-2 py-1 text-[11px] font-medium text-[var(--cf-ink)]"
+                      >
+                        <option value="open">Open</option>
+                        <option value="in_progress">In Progress</option>
+                        <option value="resolved">Resolved</option>
+                      </select>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       )}
     </div>
   );

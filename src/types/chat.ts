@@ -523,6 +523,7 @@ export interface EventTeam {
   can_view_registrations: boolean;
   can_manage_registrations: boolean;
   can_checkin: boolean;
+  chat_conversation_id?: string | null;
   created_by: string;
   created_at: string;
   members: EventTeamMember[];
@@ -555,11 +556,14 @@ export type EventRegistrationStatus =
   | 'waitlist'
   | 'cancelled';
 
+export type EventPassTier = 'general' | 'vip' | 'speaker' | 'sponsor' | 'staff';
+
 export interface EventRegistration {
   id: string;
   event_id: string;
   user_id: string;
   status: EventRegistrationStatus;
+  tier?: EventPassTier;
   pass_code: string;
   form_data: Record<string, string>;
   checked_in: boolean;
@@ -571,6 +575,160 @@ export interface EventRegistration {
   updated_at: string;
   profile?: Pick<Profile, 'id' | 'full_name' | 'username' | 'avatar_url'>;
   checked_in_by_profile?: Pick<Profile, 'id' | 'full_name' | 'username'> | null;
+}
+
+export type EventGuestCategory = 'vip' | 'speaker' | 'chief_guest' | 'performer' | 'host_guest';
+
+export interface EventGuest {
+  id: string;
+  event_id: string;
+  name: string;
+  role_title: string;
+  organization: string;
+  category: EventGuestCategory;
+  bio: string;
+  contact_info: string;
+  confirmed: boolean;
+  created_by: string;
+  created_at: string;
+}
+
+export type EventSponsorTier = 'title' | 'platinum' | 'gold' | 'silver' | 'partner' | 'community';
+export type EventSponsorStatus = 'prospect' | 'pledged' | 'confirmed' | 'paid';
+
+export interface EventSponsor {
+  id: string;
+  event_id: string;
+  name: string;
+  tier: EventSponsorTier;
+  contribution_amount: number;
+  contribution_notes: string;
+  website_url: string;
+  contact_name: string;
+  contact_info: string;
+  status: EventSponsorStatus;
+  created_by: string;
+  created_at: string;
+}
+
+export type EventScheduleStatus = 'upcoming' | 'live' | 'done' | 'delayed';
+
+export interface EventScheduleItem {
+  id: string;
+  event_id: string;
+  title: string;
+  starts_at: string;
+  ends_at: string | null;
+  location: string;
+  owner_label: string;
+  team_id: string | null;
+  notes: string;
+  status: EventScheduleStatus;
+  created_by: string;
+  created_at: string;
+}
+
+export type EventBroadcastAudience = 'all_approved' | 'checked_in' | 'vip' | 'teams';
+
+export interface EventAnnouncement {
+  id: string;
+  event_id: string;
+  sender_id: string;
+  audience: EventBroadcastAudience;
+  title: string;
+  body: string;
+  recipient_count: number;
+  created_at: string;
+  sender?: Pick<Profile, 'id' | 'full_name' | 'username' | 'avatar_url'> | null;
+}
+
+export type EventBudgetCategory =
+  | 'venue'
+  | 'catering'
+  | 'decor'
+  | 'tech'
+  | 'security'
+  | 'marketing'
+  | 'printing'
+  | 'hospitality'
+  | 'other';
+
+export type EventBudgetStatus = 'planned' | 'approved' | 'paid';
+
+export interface EventBudgetItem {
+  id: string;
+  event_id: string;
+  category: EventBudgetCategory;
+  title: string;
+  estimated_amount: number;
+  actual_amount: number;
+  status: EventBudgetStatus;
+  team_id: string | null;
+  notes: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type EventVendorStatus = 'shortlisted' | 'booked' | 'confirmed' | 'paid';
+
+export interface EventVendor {
+  id: string;
+  event_id: string;
+  name: string;
+  category: string;
+  contact_name: string;
+  contact_info: string;
+  quoted_cost: number;
+  status: EventVendorStatus;
+  team_id: string | null;
+  notes: string;
+  created_by: string;
+  created_at: string;
+}
+
+export type EventDocumentCategory = 'permit' | 'contract' | 'floor_plan' | 'schedule' | 'insurance' | 'other';
+export type EventDocumentStatus = 'draft' | 'pending' | 'approved';
+
+export interface EventDocument {
+  id: string;
+  event_id: string;
+  title: string;
+  category: EventDocumentCategory;
+  url: string;
+  status: EventDocumentStatus;
+  notes: string;
+  uploaded_by: string;
+  created_at: string;
+}
+
+export type EventIncidentSeverity = 'low' | 'medium' | 'high' | 'critical';
+export type EventIncidentStatus = 'open' | 'in_progress' | 'resolved';
+
+export interface EventIncident {
+  id: string;
+  event_id: string;
+  title: string;
+  location: string;
+  details: string;
+  severity: EventIncidentSeverity;
+  status: EventIncidentStatus;
+  assigned_team_id: string | null;
+  reported_by: string;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  created_at: string;
+  reporter?: Pick<Profile, 'id' | 'full_name' | 'username'> | null;
+}
+
+export interface EventFeedback {
+  id: string;
+  event_id: string;
+  user_id: string;
+  rating: number;
+  comment: string;
+  created_at: string;
+  author?: Pick<Profile, 'id' | 'full_name' | 'username' | 'avatar_url'> | null;
 }
 
 export interface EventCheckInResult {
@@ -633,6 +791,9 @@ export interface BuzzEvent {
   registration_enabled?: boolean;
   require_approval?: boolean;
   registration_fields?: EventRegistrationField[];
+  total_budget?: number;
+  contingency_percent?: number;
+  currency?: string;
   created_at: string;
   updated_at: string;
   community?: { id: string; name: string } | null;

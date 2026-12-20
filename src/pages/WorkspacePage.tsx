@@ -3061,6 +3061,12 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               onBackMobile={() => setActiveEventId(null)}
               onRefreshEvents={loadEvents}
               onLaunchOrJoinRoom={handleLaunchOrJoinEventRoom}
+              onOpenConversation={async (conversationId) => {
+                await loadConversations();
+                setActiveEventId(null);
+                setActiveTab('chats');
+                navigate(`/app/chats/${conversationId}`);
+              }}
             />
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">

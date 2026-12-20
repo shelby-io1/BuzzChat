@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  BarChart3,
   Briefcase,
   Calendar,
+  CalendarClock,
   Check,
   ClipboardCheck,
   Clock,
   Globe,
+  Handshake,
   Layers,
   Lock,
   MapPin,
@@ -25,27 +28,53 @@ import {
   XCircle,
 } from 'lucide-react';
 import { eventService } from '../../services/eventService';
+import { conversationService } from '../../services/conversationService';
 import { getSupabaseClient } from '../../lib/supabase';
 import { Avatar } from '../ui/Avatar';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { EventGuestsSponsorsTab } from '../events/EventGuestsSponsorsTab';
 import { EventPassQrModal } from '../events/EventPassQrModal';
 import { EventPassScannerModal } from '../events/EventPassScannerModal';
+import { EventPlanningTab } from '../events/EventPlanningTab';
 import { EventRegistrationModal } from '../events/EventRegistrationModal';
 import { EventRegistrationsTab } from '../events/EventRegistrationsTab';
+import { EventScheduleTab } from '../events/EventScheduleTab';
 import { EventTeamsTab } from '../events/EventTeamsTab';
 import { useToast } from '../../contexts/ToastContext';
 import { formatConversationDate } from '../../utils/formatters';
 import type {
   BuzzEvent,
   Contact,
+  EventAnnouncement,
+  EventBroadcastAudience,
+  EventBudgetCategory,
+  EventBudgetItem,
+  EventBudgetStatus,
   EventComment,
+  EventDocument,
+  EventDocumentCategory,
+  EventDocumentStatus,
+  EventFeedback,
+  EventGuest,
+  EventGuestCategory,
+  EventIncident,
+  EventIncidentSeverity,
+  EventIncidentStatus,
+  EventPassTier,
   EventRegistration,
+  EventScheduleItem,
+  EventScheduleStatus,
+  EventSponsor,
+  EventSponsorStatus,
+  EventSponsorTier,
   EventTask,
   EventTaskPriority,
   EventTaskStatus,
   EventTeam,
   EventTeamCategory,
   EventTeamRole,
+  EventVendor,
+  EventVendorStatus,
 } from '../../types/chat';
 
 interface EventDetailPanelProps {
@@ -55,6 +84,7 @@ interface EventDetailPanelProps {
   onBackMobile: () => void;
   onRefreshEvents: () => Promise<void>;
   onLaunchOrJoinRoom?: (event: BuzzEvent) => Promise<void>;
+  onOpenConversation?: (conversationId: string) => Promise<void>;
 }
 
 export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
@@ -64,9 +94,12 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
   onBackMobile,
   onRefreshEvents,
   onLaunchOrJoinRoom,
+  onOpenConversation,
 }) => {
   const { showToast } = useToast();
-  const [activeTab, setActiveTab] = useState<'overview' | 'registrations' | 'teams'>('overview');
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'registrations' | 'schedule' | 'guests' | 'teams' | 'planning'
+  >('overview');
   const [comments, setComments] = useState<EventComment[]>([]);
   const [loadingComments, setLoadingComments] = useState(true);
   const [commentText, setCommentText] = useState('');
@@ -83,6 +116,19 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
   const [tasks, setTasks] = useState<EventTask[]>([]);
   const [registrations, setRegistrations] = useState<EventRegistration[]>([]);
   const [corporateMissingMigration, setCorporateMissingMigration] = useState(false);
+
+  // Event Suite Pro (Migration 010) state
+  const [proMissingMigration, setProMissingMigration] = useState(false);
+  const [guests, setGuests] = useState<EventGuest[]>([]);
+  const [sponsors, setSponsors] = useState<EventSponsor[]>([]);
+  const [schedule, setSchedule] = useState<EventScheduleItem[]>([]);
+  const [announcements, setAnnouncements] = useState<EventAnnouncement[]>([]);
+  const [budgetItems, setBudgetItems] = useState<EventBudgetItem[]>([]);
+  const [vendors, setVendors] = useState<EventVendor[]>([]);
+  const [documents, setDocuments] = useState<EventDocument[]>([]);
+  const [incidents, setIncidents] = useState<EventIncident[]>([]);
+  const [feedback, setFeedback] = useState<EventFeedback[]>([]);
+
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [myPassModalOpen, setMyPassModalOpen] = useState(false);
   const [scannerModalOpen, setScannerModalOpen] = useState(false);
@@ -101,22 +147,34 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
 
   const loadCorporateData = useCallback(async () => {
     try {
-      const [teamRes, regRes, taskList] = await Promise.all([
+      const [teamRes, regRes, taskList, proRes] = await Promise.all([
         eventService.listTeams(event.id),
         eventService.listRegistrations(event.id),
         eventService.listTasks(event.id),
+        eventService.listProSuite(event.id),
       ]);
       if (teamRes.missingTable || regRes.missingTable) {
         setCorporateMissingMigration(true);
         setTeams([]);
         setRegistrations([]);
         setTasks([]);
-        return;
+      } else {
+        setCorporateMissingMigration(false);
+        setTeams(teamRes.teams);
+        setRegistrations(regRes.registrations);
+        setTasks(taskList);
       }
-      setCorporateMissingMigration(false);
-      setTeams(teamRes.teams);
-      setRegistrations(regRes.registrations);
-      setTasks(taskList);
+
+      setProMissingMigration(proRes.missingMigration);
+      setGuests(proRes.guests);
+      setSponsors(proRes.sponsors);
+      setSchedule(proRes.schedule);
+      setAnnouncements(proRes.announcements);
+      setBudgetItems(proRes.budgetItems);
+      setVendors(proRes.vendors);
+      setDocuments(proRes.documents);
+      setIncidents(proRes.incidents);
+      setFeedback(proRes.feedback);
     } catch (err) {
       console.error('Failed to load event operations data:', err);
     }
@@ -161,6 +219,27 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
           void loadCorporateData();
         }
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'event_schedule_items', filter: `event_id=eq.${event.id}` },
+        () => {
+          void loadCorporateData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'event_incidents', filter: `event_id=eq.${event.id}` },
+        () => {
+          void loadCorporateData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'event_announcements', filter: `event_id=eq.${event.id}` },
+        () => {
+          void loadCorporateData();
+        }
+      )
       .subscribe();
 
     return () => {
@@ -178,6 +257,8 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
     () => teams.filter((t) => t.members.some((m) => m.user_id === currentUserId)),
     [teams, currentUserId]
   );
+
+  const isStaff = isHost || myTeams.length > 0;
 
   const canViewRoster = useMemo(
     () =>
@@ -547,6 +628,298 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
     }
   };
 
+  // Pro Suite Handlers (Migration 010)
+  const handleUpdateTier = async (registrationId: string, tier: EventPassTier) => {
+    try {
+      await eventService.updateRegistrationTier(registrationId, tier);
+      await loadCorporateData();
+      showToast(`Pass tier updated to ${tier.toUpperCase()}.`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to update tier.', 'error');
+    }
+  };
+
+  const handleOpenTeamChat = async (team: EventTeam) => {
+    try {
+      let convId = team.chat_conversation_id ?? null;
+      if (!convId) {
+        const memberIds = Array.from(
+          new Set([
+            ...team.members.map((m) => m.user_id),
+            ...event.hosts.map((h) => h.user_id),
+          ])
+        ).filter((id) => id !== currentUserId);
+        convId = await conversationService.createGroupConversation({
+          title: `${event.title} · ${team.name}`,
+          description: team.description || `${team.name} team coordination chat`,
+          memberIds,
+        });
+        await eventService.linkTeamChat(team.id, convId);
+        await loadCorporateData();
+        showToast(`Created team chat for ${team.name}!`, 'success');
+      }
+      if (onOpenConversation && convId) {
+        await onOpenConversation(convId);
+      }
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to open team chat.', 'error');
+    }
+  };
+
+  const handleAddGuest = async (params: {
+    name: string;
+    roleTitle: string;
+    organization: string;
+    category: EventGuestCategory;
+    bio: string;
+    contactInfo: string;
+  }) => {
+    try {
+      await eventService.addGuest(event.id, params);
+      await loadCorporateData();
+      showToast(`Added ${params.name} to Guests & Speakers.`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to add guest.', 'error');
+    }
+  };
+
+  const handleDeleteGuest = async (guestId: string) => {
+    try {
+      await eventService.deleteGuest(guestId);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to remove guest.', 'error');
+    }
+  };
+
+  const handleAddSponsor = async (params: {
+    name: string;
+    tier: EventSponsorTier;
+    contributionAmount: number;
+    contributionNotes: string;
+    websiteUrl: string;
+    contactName: string;
+    contactInfo: string;
+    status: EventSponsorStatus;
+  }) => {
+    try {
+      await eventService.addSponsor(event.id, params);
+      await loadCorporateData();
+      showToast(`Added sponsor ${params.name}.`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to add sponsor.', 'error');
+    }
+  };
+
+  const handleDeleteSponsor = async (sponsorId: string) => {
+    try {
+      await eventService.deleteSponsor(sponsorId);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to remove sponsor.', 'error');
+    }
+  };
+
+  const handleAddScheduleItem = async (params: {
+    title: string;
+    startsAt: string;
+    endsAt: string | null;
+    location: string;
+    ownerLabel: string;
+    teamId: string | null;
+    notes: string;
+  }) => {
+    try {
+      await eventService.addScheduleItem(event.id, params);
+      await loadCorporateData();
+      showToast('Added segment to Run of Show.', 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to add schedule item.', 'error');
+    }
+  };
+
+  const handleUpdateScheduleStatus = async (itemId: string, status: EventScheduleStatus) => {
+    try {
+      await eventService.updateScheduleStatus(itemId, status);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to update schedule.', 'error');
+    }
+  };
+
+  const handleDeleteScheduleItem = async (itemId: string) => {
+    try {
+      await eventService.deleteScheduleItem(itemId);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to delete schedule item.', 'error');
+    }
+  };
+
+  const handleSendBroadcast = async (params: {
+    title: string;
+    body: string;
+    audience: EventBroadcastAudience;
+  }) => {
+    try {
+      const count = await eventService.sendBroadcast(event.id, params);
+      await loadCorporateData();
+      showToast(`Broadcast sent to ${count} ${count === 1 ? 'person' : 'people'}!`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to send broadcast.', 'error');
+    }
+  };
+
+  const handleUpdateBudgetConfig = async (params: {
+    totalBudget: number;
+    contingencyPercent: number;
+    currency: string;
+  }) => {
+    try {
+      await eventService.updateBudgetConfig(event.id, params);
+      await onRefreshEvents();
+      showToast('Event budget updated.', 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to update budget.', 'error');
+    }
+  };
+
+  const handleUpsertBudgetItem = async (params: {
+    itemId?: string | null;
+    category: EventBudgetCategory;
+    title: string;
+    estimatedAmount: number;
+    actualAmount: number;
+    status: EventBudgetStatus;
+    teamId: string | null;
+    notes: string;
+  }) => {
+    try {
+      await eventService.upsertBudgetItem(event.id, params);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to save expense.', 'error');
+    }
+  };
+
+  const handleDeleteBudgetItem = async (itemId: string) => {
+    try {
+      await eventService.deleteBudgetItem(itemId);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to delete expense.', 'error');
+    }
+  };
+
+  const handleAddVendor = async (params: {
+    name: string;
+    category: string;
+    contactName: string;
+    contactInfo: string;
+    quotedCost: number;
+    status: EventVendorStatus;
+    teamId: string | null;
+    notes: string;
+  }) => {
+    try {
+      await eventService.addVendor(event.id, params);
+      await loadCorporateData();
+      showToast(`Added vendor ${params.name}.`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to add vendor.', 'error');
+    }
+  };
+
+  const handleUpdateVendorStatus = async (vendorId: string, status: EventVendorStatus) => {
+    try {
+      await eventService.updateVendorStatus(vendorId, status);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to update vendor.', 'error');
+    }
+  };
+
+  const handleDeleteVendor = async (vendorId: string) => {
+    try {
+      await eventService.deleteVendor(vendorId);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to delete vendor.', 'error');
+    }
+  };
+
+  const handleAddDocument = async (params: {
+    title: string;
+    category: EventDocumentCategory;
+    url: string;
+    status: EventDocumentStatus;
+    notes: string;
+  }) => {
+    try {
+      await eventService.addDocument(event.id, params);
+      await loadCorporateData();
+      showToast('Document added to vault.', 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to add document.', 'error');
+    }
+  };
+
+  const handleUpdateDocumentStatus = async (docId: string, status: EventDocumentStatus) => {
+    try {
+      await eventService.updateDocumentStatus(docId, status);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to update document.', 'error');
+    }
+  };
+
+  const handleDeleteDocument = async (docId: string) => {
+    try {
+      await eventService.deleteDocument(docId);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to delete document.', 'error');
+    }
+  };
+
+  const handleReportIncident = async (params: {
+    title: string;
+    location: string;
+    details: string;
+    severity: EventIncidentSeverity;
+    assignedTeamId: string | null;
+  }) => {
+    try {
+      await eventService.reportIncident(event.id, params);
+      await loadCorporateData();
+      showToast('Incident logged to Ops Desk.', 'info');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to log incident.', 'error');
+    }
+  };
+
+  const handleUpdateIncidentStatus = async (
+    incidentId: string,
+    status: EventIncidentStatus
+  ) => {
+    try {
+      await eventService.updateIncidentStatus(incidentId, status);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to update incident.', 'error');
+    }
+  };
+
+  const handleSubmitFeedback = async (rating: number, comment: string) => {
+    try {
+      await eventService.submitFeedback(event.id, rating, comment);
+      await loadCorporateData();
+      showToast('Thank you for your feedback!', 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to submit feedback.', 'error');
+    }
+  };
+
   const capacityPercent =
     event.capacity && event.capacity > 0
       ? Math.min(100, Math.round((goingRsvps.length / event.capacity) * 100))
@@ -882,7 +1255,7 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
           </div>
         )}
 
-        {/* Section Tabs: Overview | Registration & Check-In | Teams & Tasks */}
+        {/* Section Tabs */}
         <div className="flex items-center gap-1.5 border-b border-[var(--cf-border)] pb-2 overflow-x-auto">
           <button
             type="button"
@@ -926,6 +1299,46 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
 
           <button
             type="button"
+            onClick={() => setActiveTab('schedule')}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'schedule'
+                ? 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]'
+            }`}
+          >
+            <CalendarClock className="h-3.5 w-3.5" />
+            <span>Schedule</span>
+            {schedule.some((s) => s.status === 'live') && (
+              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('guests')}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'guests'
+                ? 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]'
+            }`}
+          >
+            <Handshake className="h-3.5 w-3.5" />
+            <span>Guests &amp; Sponsors</span>
+            {guests.length + sponsors.length > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
+                  activeTab === 'guests'
+                    ? 'bg-white/20 text-[var(--cf-accent-ink)]'
+                    : 'bg-[var(--cf-surface)] text-[var(--cf-ink)]'
+                }`}
+              >
+                {guests.length + sponsors.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('teams')}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
               activeTab === 'teams'
@@ -934,7 +1347,7 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
             }`}
           >
             <Briefcase className="h-3.5 w-3.5" />
-            <span>Teams &amp; Tasks</span>
+            <span>Teams &amp; Ops</span>
             {teams.length > 0 && (
               <span
                 className={`rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
@@ -947,10 +1360,23 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
               </span>
             )}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('planning')}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'planning'
+                ? 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]'
+            }`}
+          >
+            <BarChart3 className="h-3.5 w-3.5" />
+            <span>{isStaff ? 'Budget, Vendors & Wrap-Up' : 'Feedback'}</span>
+          </button>
         </div>
 
         {/* Corporate Migration Pending Notice */}
-        {activeTab !== 'overview' && corporateMissingMigration && (
+        {(activeTab === 'registrations' || activeTab === 'teams') && corporateMissingMigration && (
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-[var(--cf-ink)] space-y-1">
             <p className="font-semibold">Corporate Event Database Migration Needed</p>
             <p className="text-[var(--cf-muted)]">
@@ -958,6 +1384,16 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
             </p>
           </div>
         )}
+
+        {(activeTab === 'schedule' || activeTab === 'guests' || activeTab === 'planning') &&
+          proMissingMigration && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-[var(--cf-ink)] space-y-1">
+              <p className="font-semibold">Event Suite Pro Migration Needed (010)</p>
+              <p className="text-[var(--cf-muted)]">
+                Run <code className="font-mono text-[var(--cf-ink)]">supabase/migrations/010_event_suite_pro.sql</code> in your Supabase SQL Editor to activate Run of Show, Broadcasts, VIP Guests &amp; Sponsors, Budget, Vendors, Permits, Incident Desk, and Post-Event Feedback.
+              </p>
+            </div>
+          )}
 
         {/* Tab 2: Registration & Check-In */}
         {activeTab === 'registrations' && !corporateMissingMigration && (
@@ -974,13 +1410,45 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
             onOpenScannerModal={() => setScannerModalOpen(true)}
             onCancelMyRegistration={handleCancelRegistration}
             onReviewRegistration={handleReviewRegistration}
+            onUpdateTier={proMissingMigration ? undefined : handleUpdateTier}
             onToggleCheckIn={handleToggleCheckIn}
             onCheckInPassCode={handleCheckInPassCode}
             onToggleRequireApproval={handleToggleRequireApproval}
           />
         )}
 
-        {/* Tab 3: Teams & Tasks */}
+        {/* Tab 3: Schedule & Broadcasts */}
+        {activeTab === 'schedule' && !proMissingMigration && (
+          <EventScheduleTab
+            event={event}
+            schedule={schedule}
+            announcements={announcements}
+            teams={teams}
+            isHost={isHost}
+            isStaff={isStaff}
+            onAddScheduleItem={handleAddScheduleItem}
+            onUpdateScheduleStatus={handleUpdateScheduleStatus}
+            onDeleteScheduleItem={handleDeleteScheduleItem}
+            onSendBroadcast={handleSendBroadcast}
+          />
+        )}
+
+        {/* Tab 4: Guests & Sponsors */}
+        {activeTab === 'guests' && !proMissingMigration && (
+          <EventGuestsSponsorsTab
+            guests={guests}
+            sponsors={sponsors}
+            currency={event.currency || 'USD'}
+            isHost={isHost}
+            isStaff={isStaff}
+            onAddGuest={handleAddGuest}
+            onDeleteGuest={handleDeleteGuest}
+            onAddSponsor={handleAddSponsor}
+            onDeleteSponsor={handleDeleteSponsor}
+          />
+        )}
+
+        {/* Tab 5: Teams & Ops */}
         {activeTab === 'teams' && !corporateMissingMigration && (
           <EventTeamsTab
             event={event}
@@ -988,14 +1456,48 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
             contacts={contacts}
             teams={teams}
             tasks={tasks}
+            incidents={incidents}
             isHost={isHost}
+            isStaff={isStaff}
             onCreateTeam={handleCreateTeam}
             onDeleteTeam={handleDeleteTeam}
+            onOpenTeamChat={proMissingMigration ? undefined : handleOpenTeamChat}
             onUpsertTeamMember={handleUpsertTeamMember}
             onRemoveTeamMember={handleRemoveTeamMember}
             onCreateTask={handleCreateTask}
             onUpdateTaskStatus={handleUpdateTaskStatus}
             onDeleteTask={handleDeleteTask}
+            onReportIncident={proMissingMigration ? undefined : handleReportIncident}
+            onUpdateIncidentStatus={proMissingMigration ? undefined : handleUpdateIncidentStatus}
+          />
+        )}
+
+        {/* Tab 6: Budget, Vendors, Permits & Wrap-Up */}
+        {activeTab === 'planning' && !proMissingMigration && (
+          <EventPlanningTab
+            event={event}
+            currentUserId={currentUserId}
+            teams={teams}
+            tasks={tasks}
+            registrations={registrations}
+            sponsors={sponsors}
+            budgetItems={budgetItems}
+            vendors={vendors}
+            documents={documents}
+            incidents={incidents}
+            feedback={feedback}
+            isHost={isHost}
+            isStaff={isStaff}
+            onUpdateBudgetConfig={handleUpdateBudgetConfig}
+            onUpsertBudgetItem={handleUpsertBudgetItem}
+            onDeleteBudgetItem={handleDeleteBudgetItem}
+            onAddVendor={handleAddVendor}
+            onUpdateVendorStatus={handleUpdateVendorStatus}
+            onDeleteVendor={handleDeleteVendor}
+            onAddDocument={handleAddDocument}
+            onUpdateDocumentStatus={handleUpdateDocumentStatus}
+            onDeleteDocument={handleDeleteDocument}
+            onSubmitFeedback={handleSubmitFeedback}
           />
         )}
 

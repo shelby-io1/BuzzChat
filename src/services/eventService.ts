@@ -1,20 +1,42 @@
 import { getSupabaseClient } from '../lib/supabase';
 import type {
   BuzzEvent,
+  EventAnnouncement,
+  EventBroadcastAudience,
+  EventBudgetCategory,
+  EventBudgetItem,
+  EventBudgetStatus,
   EventCheckInResult,
   EventComment,
+  EventDocument,
+  EventDocumentCategory,
+  EventDocumentStatus,
+  EventFeedback,
+  EventGuest,
+  EventGuestCategory,
+  EventIncident,
+  EventIncidentSeverity,
+  EventIncidentStatus,
   EventMode,
+  EventPassTier,
   EventRecurrence,
   EventRegistration,
   EventRegistrationField,
   EventRegistrationStatus,
   EventRsvpStatus,
+  EventScheduleItem,
+  EventScheduleStatus,
+  EventSponsor,
+  EventSponsorStatus,
+  EventSponsorTier,
   EventTask,
   EventTaskPriority,
   EventTaskStatus,
   EventTeam,
   EventTeamCategory,
   EventTeamRole,
+  EventVendor,
+  EventVendorStatus,
   EventVisibility,
 } from '../types/chat';
 
@@ -483,5 +505,403 @@ export const eventService = {
     });
     if (error) throw error;
     return data as EventCheckInResult;
+  },
+
+  // ---------------------------------------------------------------------------
+  // Event Suite Pro (Migration 010): Tiers, Team Chat, Guests, Sponsors,
+  // Run of Show, Broadcasts, Budget, Vendors, Documents, Incidents & Feedback
+  // ---------------------------------------------------------------------------
+
+  async updateRegistrationTier(registrationId: string, tier: EventPassTier): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('update_event_registration_tier', {
+      p_registration_id: registrationId,
+      p_tier: tier,
+    });
+    if (error) throw error;
+  },
+
+  async linkTeamChat(teamId: string, conversationId: string): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('link_event_team_chat', {
+      p_team_id: teamId,
+      p_conversation_id: conversationId,
+    });
+    if (error) throw error;
+  },
+
+  async listProSuite(eventId: string): Promise<{
+    missingMigration: boolean;
+    guests: EventGuest[];
+    sponsors: EventSponsor[];
+    schedule: EventScheduleItem[];
+    announcements: EventAnnouncement[];
+    budgetItems: EventBudgetItem[];
+    vendors: EventVendor[];
+    documents: EventDocument[];
+    incidents: EventIncident[];
+    feedback: EventFeedback[];
+  }> {
+    const supabase = getSupabaseClient();
+    const [
+      guestsRes,
+      sponsorsRes,
+      scheduleRes,
+      annRes,
+      budgetRes,
+      vendorsRes,
+      docsRes,
+      incRes,
+      fbRes,
+    ] = await Promise.all([
+      supabase.from('event_guests').select('*').eq('event_id', eventId).order('created_at', { ascending: true }),
+      supabase.from('event_sponsors').select('*').eq('event_id', eventId).order('created_at', { ascending: true }),
+      supabase.from('event_schedule_items').select('*').eq('event_id', eventId).order('starts_at', { ascending: true }),
+      supabase
+        .from('event_announcements')
+        .select('*, sender:profiles!event_announcements_sender_id_fkey(id, full_name, username, avatar_url)')
+        .eq('event_id', eventId)
+        .order('created_at', { ascending: false }),
+      supabase.from('event_budget_items').select('*').eq('event_id', eventId).order('created_at', { ascending: true }),
+      supabase.from('event_vendors').select('*').eq('event_id', eventId).order('created_at', { ascending: true }),
+      supabase.from('event_documents').select('*').eq('event_id', eventId).order('created_at', { ascending: false }),
+      supabase
+        .from('event_incidents')
+        .select('*, reporter:profiles!event_incidents_reported_by_fkey(id, full_name, username)')
+        .eq('event_id', eventId)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('event_feedback')
+        .select('*, author:profiles!event_feedback_user_id_fkey(id, full_name, username, avatar_url)')
+        .eq('event_id', eventId)
+        .order('created_at', { ascending: false }),
+    ]);
+
+    const firstCode = (guestsRes.error as { code?: string } | null)?.code;
+    if (firstCode === '42P01' || firstCode === 'PGRST205') {
+      return {
+        missingMigration: true,
+        guests: [],
+        sponsors: [],
+        schedule: [],
+        announcements: [],
+        budgetItems: [],
+        vendors: [],
+        documents: [],
+        incidents: [],
+        feedback: [],
+      };
+    }
+
+    return {
+      missingMigration: false,
+      guests: (guestsRes.data ?? []) as EventGuest[],
+      sponsors: (sponsorsRes.data ?? []) as EventSponsor[],
+      schedule: (scheduleRes.data ?? []) as EventScheduleItem[],
+      announcements: (annRes.data ?? []) as EventAnnouncement[],
+      budgetItems: (budgetRes.data ?? []) as EventBudgetItem[],
+      vendors: (vendorsRes.data ?? []) as EventVendor[],
+      documents: (docsRes.data ?? []) as EventDocument[],
+      incidents: (incRes.data ?? []) as EventIncident[],
+      feedback: (fbRes.data ?? []) as EventFeedback[],
+    };
+  },
+
+  async addGuest(
+    eventId: string,
+    params: {
+      name: string;
+      roleTitle?: string;
+      organization?: string;
+      category: EventGuestCategory;
+      bio?: string;
+      contactInfo?: string;
+      confirmed?: boolean;
+    }
+  ): Promise<string> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('add_event_guest', {
+      p_event_id: eventId,
+      p_name: params.name.trim(),
+      p_role_title: (params.roleTitle ?? '').trim(),
+      p_organization: (params.organization ?? '').trim(),
+      p_category: params.category,
+      p_bio: (params.bio ?? '').trim(),
+      p_contact_info: (params.contactInfo ?? '').trim(),
+      p_confirmed: params.confirmed ?? true,
+    });
+    if (error) throw error;
+    return data as string;
+  },
+
+  async deleteGuest(guestId: string): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('delete_event_guest', { p_guest_id: guestId });
+    if (error) throw error;
+  },
+
+  async addSponsor(
+    eventId: string,
+    params: {
+      name: string;
+      tier: EventSponsorTier;
+      contributionAmount?: number;
+      contributionNotes?: string;
+      websiteUrl?: string;
+      contactName?: string;
+      contactInfo?: string;
+      status?: EventSponsorStatus;
+    }
+  ): Promise<string> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('add_event_sponsor', {
+      p_event_id: eventId,
+      p_name: params.name.trim(),
+      p_tier: params.tier,
+      p_contribution_amount: params.contributionAmount ?? 0,
+      p_contribution_notes: (params.contributionNotes ?? '').trim(),
+      p_website_url: (params.websiteUrl ?? '').trim(),
+      p_contact_name: (params.contactName ?? '').trim(),
+      p_contact_info: (params.contactInfo ?? '').trim(),
+      p_status: params.status ?? 'confirmed',
+    });
+    if (error) throw error;
+    return data as string;
+  },
+
+  async deleteSponsor(sponsorId: string): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('delete_event_sponsor', { p_sponsor_id: sponsorId });
+    if (error) throw error;
+  },
+
+  async addScheduleItem(
+    eventId: string,
+    params: {
+      title: string;
+      startsAt: string;
+      endsAt?: string | null;
+      location?: string;
+      ownerLabel?: string;
+      teamId?: string | null;
+      notes?: string;
+    }
+  ): Promise<string> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('add_event_schedule_item', {
+      p_event_id: eventId,
+      p_title: params.title.trim(),
+      p_starts_at: params.startsAt,
+      p_ends_at: params.endsAt ?? null,
+      p_location: (params.location ?? '').trim(),
+      p_owner_label: (params.ownerLabel ?? '').trim(),
+      p_team_id: params.teamId ?? null,
+      p_notes: (params.notes ?? '').trim(),
+    });
+    if (error) throw error;
+    return data as string;
+  },
+
+  async updateScheduleStatus(itemId: string, status: EventScheduleStatus): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('update_event_schedule_status', {
+      p_item_id: itemId,
+      p_status: status,
+    });
+    if (error) throw error;
+  },
+
+  async deleteScheduleItem(itemId: string): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('delete_event_schedule_item', { p_item_id: itemId });
+    if (error) throw error;
+  },
+
+  async sendBroadcast(
+    eventId: string,
+    params: { title: string; body: string; audience: EventBroadcastAudience }
+  ): Promise<number> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('send_event_broadcast', {
+      p_event_id: eventId,
+      p_title: params.title.trim(),
+      p_body: params.body.trim(),
+      p_audience: params.audience,
+    });
+    if (error) throw error;
+    return (data as number) ?? 0;
+  },
+
+  async updateBudgetConfig(
+    eventId: string,
+    params: { totalBudget: number; contingencyPercent: number; currency: string }
+  ): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('update_event_budget_config', {
+      p_event_id: eventId,
+      p_total_budget: params.totalBudget,
+      p_contingency_percent: params.contingencyPercent,
+      p_currency: params.currency,
+    });
+    if (error) throw error;
+  },
+
+  async upsertBudgetItem(
+    eventId: string,
+    params: {
+      itemId?: string | null;
+      category: EventBudgetCategory;
+      title: string;
+      estimatedAmount: number;
+      actualAmount: number;
+      status: EventBudgetStatus;
+      teamId?: string | null;
+      notes?: string;
+    }
+  ): Promise<string> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('upsert_event_budget_item', {
+      p_event_id: eventId,
+      p_item_id: params.itemId ?? null,
+      p_category: params.category,
+      p_title: params.title.trim(),
+      p_estimated_amount: params.estimatedAmount,
+      p_actual_amount: params.actualAmount,
+      p_status: params.status,
+      p_team_id: params.teamId ?? null,
+      p_notes: (params.notes ?? '').trim(),
+    });
+    if (error) throw error;
+    return data as string;
+  },
+
+  async deleteBudgetItem(itemId: string): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('delete_event_budget_item', { p_item_id: itemId });
+    if (error) throw error;
+  },
+
+  async addVendor(
+    eventId: string,
+    params: {
+      name: string;
+      category: string;
+      contactName?: string;
+      contactInfo?: string;
+      quotedCost?: number;
+      status?: EventVendorStatus;
+      teamId?: string | null;
+      notes?: string;
+    }
+  ): Promise<string> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('add_event_vendor', {
+      p_event_id: eventId,
+      p_name: params.name.trim(),
+      p_category: params.category.trim(),
+      p_contact_name: (params.contactName ?? '').trim(),
+      p_contact_info: (params.contactInfo ?? '').trim(),
+      p_quoted_cost: params.quotedCost ?? 0,
+      p_status: params.status ?? 'shortlisted',
+      p_team_id: params.teamId ?? null,
+      p_notes: (params.notes ?? '').trim(),
+    });
+    if (error) throw error;
+    return data as string;
+  },
+
+  async updateVendorStatus(vendorId: string, status: EventVendorStatus): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('update_event_vendor_status', {
+      p_vendor_id: vendorId,
+      p_status: status,
+    });
+    if (error) throw error;
+  },
+
+  async deleteVendor(vendorId: string): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('delete_event_vendor', { p_vendor_id: vendorId });
+    if (error) throw error;
+  },
+
+  async addDocument(
+    eventId: string,
+    params: {
+      title: string;
+      category: EventDocumentCategory;
+      url?: string;
+      status?: EventDocumentStatus;
+      notes?: string;
+    }
+  ): Promise<string> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('add_event_document', {
+      p_event_id: eventId,
+      p_title: params.title.trim(),
+      p_category: params.category,
+      p_url: (params.url ?? '').trim(),
+      p_status: params.status ?? 'pending',
+      p_notes: (params.notes ?? '').trim(),
+    });
+    if (error) throw error;
+    return data as string;
+  },
+
+  async updateDocumentStatus(docId: string, status: EventDocumentStatus): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('update_event_document_status', {
+      p_doc_id: docId,
+      p_status: status,
+    });
+    if (error) throw error;
+  },
+
+  async deleteDocument(docId: string): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('delete_event_document', { p_doc_id: docId });
+    if (error) throw error;
+  },
+
+  async reportIncident(
+    eventId: string,
+    params: {
+      title: string;
+      location?: string;
+      details?: string;
+      severity: EventIncidentSeverity;
+      assignedTeamId?: string | null;
+    }
+  ): Promise<string> {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.rpc('report_event_incident', {
+      p_event_id: eventId,
+      p_title: params.title.trim(),
+      p_location: (params.location ?? '').trim(),
+      p_details: (params.details ?? '').trim(),
+      p_severity: params.severity,
+      p_assigned_team_id: params.assignedTeamId ?? null,
+    });
+    if (error) throw error;
+    return data as string;
+  },
+
+  async updateIncidentStatus(incidentId: string, status: EventIncidentStatus): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('update_event_incident_status', {
+      p_incident_id: incidentId,
+      p_status: status,
+    });
+    if (error) throw error;
+  },
+
+  async submitFeedback(eventId: string, rating: number, comment: string): Promise<void> {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.rpc('submit_event_feedback', {
+      p_event_id: eventId,
+      p_rating: rating,
+      p_comment: comment.trim(),
+    });
+    if (error) throw error;
   },
 };

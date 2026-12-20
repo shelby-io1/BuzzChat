@@ -17,6 +17,7 @@ import { useToast } from '../../contexts/ToastContext';
 import type {
   BuzzEvent,
   EventCheckInResult,
+  EventPassTier,
   EventRegistration,
 } from '../../types/chat';
 
@@ -26,6 +27,7 @@ type RosterFilter =
   | 'pending'
   | 'checked_in'
   | 'not_checked_in'
+  | 'vip_special'
   | 'waitlist'
   | 'rejected';
 
@@ -42,6 +44,7 @@ interface EventRegistrationsTabProps {
   onOpenScannerModal: () => void;
   onCancelMyRegistration: () => Promise<void>;
   onReviewRegistration: (registrationId: string, decision: 'approved' | 'rejected') => Promise<void>;
+  onUpdateTier?: (registrationId: string, tier: EventPassTier) => Promise<void>;
   onToggleCheckIn: (registrationId: string, checkedIn: boolean) => Promise<void>;
   onCheckInPassCode: (passCode: string) => Promise<EventCheckInResult>;
   onToggleRequireApproval: (requireApproval: boolean) => Promise<void>;
@@ -65,6 +68,7 @@ export const EventRegistrationsTab: React.FC<EventRegistrationsTabProps> = ({
   onOpenScannerModal,
   onCancelMyRegistration,
   onReviewRegistration,
+  onUpdateTier,
   onToggleCheckIn,
   onCheckInPassCode,
   onToggleRequireApproval,
@@ -111,6 +115,7 @@ export const EventRegistrationsTab: React.FC<EventRegistrationsTabProps> = ({
       if (filter === 'not_checked_in' && (r.status !== 'approved' || r.checked_in)) {
         return false;
       }
+      if (filter === 'vip_special' && (!r.tier || r.tier === 'general')) return false;
 
       if (!q) return true;
       const fieldsStr = Object.values(r.form_data || {})
@@ -174,6 +179,7 @@ export const EventRegistrationsTab: React.FC<EventRegistrationsTabProps> = ({
       'Full Name',
       'Username',
       'Status',
+      'Tier',
       'Pass Code',
       ...fieldKeys.map((k) => k.replace(/_/g, ' ')),
       'Checked In',
@@ -186,6 +192,7 @@ export const EventRegistrationsTab: React.FC<EventRegistrationsTabProps> = ({
       r.profile?.full_name || '',
       r.profile?.username ? `@${r.profile.username}` : '',
       r.status,
+      r.tier || 'general',
       r.pass_code,
       ...fieldKeys.map((k) => r.form_data?.[k] || ''),
       r.checked_in ? 'Yes' : 'No',
@@ -449,6 +456,7 @@ export const EventRegistrationsTab: React.FC<EventRegistrationsTabProps> = ({
                     { id: 'pending', label: `Pending (${stats.pending})` },
                     { id: 'checked_in', label: `Joined (${stats.checkedIn})` },
                     { id: 'not_checked_in', label: `Remaining (${stats.remaining})` },
+                    { id: 'vip_special', label: 'VIP / Special' },
                   ] as const
                 ).map((pill) => (
                   <button
@@ -507,6 +515,11 @@ export const EventRegistrationsTab: React.FC<EventRegistrationsTabProps> = ({
                           <span className="rounded bg-[var(--cf-canvas)] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--cf-accent)] border border-[var(--cf-border)]">
                             {reg.pass_code}
                           </span>
+                          {reg.tier && reg.tier !== 'general' && (
+                            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-500">
+                              {reg.tier}
+                            </span>
+                          )}
                           {reg.status === 'pending' && (
                             <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-500">
                               Pending
@@ -557,7 +570,23 @@ export const EventRegistrationsTab: React.FC<EventRegistrationsTabProps> = ({
                     </div>
 
                     {/* Row Actions */}
-                    <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-center">
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5 self-end sm:self-center">
+                      {canManageRegistrations && onUpdateTier && (
+                        <select
+                          aria-label="Pass tier"
+                          value={reg.tier || 'general'}
+                          onChange={(e) =>
+                            void onUpdateTier(reg.id, e.target.value as EventPassTier)
+                          }
+                          className="rounded-lg border border-[var(--cf-border)] bg-[var(--cf-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--cf-ink)]"
+                        >
+                          <option value="general">General</option>
+                          <option value="vip">VIP</option>
+                          <option value="speaker">Speaker</option>
+                          <option value="sponsor">Sponsor</option>
+                          <option value="staff">Staff</option>
+                        </select>
+                      )}
                       {reg.status === 'pending' && canManageRegistrations && (
                         <>
                           <button
