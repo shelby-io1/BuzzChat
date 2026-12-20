@@ -1,15 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Briefcase,
   Calendar,
   Check,
+  ClipboardCheck,
   Clock,
   Globe,
   Layers,
   Lock,
   MapPin,
+  QrCode,
   Radio,
   Repeat,
+  ScanLine,
   Send,
   Share2,
   Shield,
@@ -21,11 +25,28 @@ import {
   XCircle,
 } from 'lucide-react';
 import { eventService } from '../../services/eventService';
+import { getSupabaseClient } from '../../lib/supabase';
 import { Avatar } from '../ui/Avatar';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { EventPassQrModal } from '../events/EventPassQrModal';
+import { EventPassScannerModal } from '../events/EventPassScannerModal';
+import { EventRegistrationModal } from '../events/EventRegistrationModal';
+import { EventRegistrationsTab } from '../events/EventRegistrationsTab';
+import { EventTeamsTab } from '../events/EventTeamsTab';
 import { useToast } from '../../contexts/ToastContext';
 import { formatConversationDate } from '../../utils/formatters';
-import type { BuzzEvent, Contact, EventComment } from '../../types/chat';
+import type {
+  BuzzEvent,
+  Contact,
+  EventComment,
+  EventRegistration,
+  EventTask,
+  EventTaskPriority,
+  EventTaskStatus,
+  EventTeam,
+  EventTeamCategory,
+  EventTeamRole,
+} from '../../types/chat';
 
 interface EventDetailPanelProps {
   event: BuzzEvent;
@@ -45,6 +66,7 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
   onLaunchOrJoinRoom,
 }) => {
   const { showToast } = useToast();
+  const [activeTab, setActiveTab] = useState<'overview' | 'registrations' | 'teams'>('overview');
   const [comments, setComments] = useState<EventComment[]>([]);
   const [loadingComments, setLoadingComments] = useState(true);
   const [commentText, setCommentText] = useState('');
@@ -55,6 +77,15 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
   const [sendingInvites, setSendingInvites] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+
+  // Corporate event state: Teams, Tasks, Registrations & Check-In
+  const [teams, setTeams] = useState<EventTeam[]>([]);
+  const [tasks, setTasks] = useState<EventTask[]>([]);
+  const [registrations, setRegistrations] = useState<EventRegistration[]>([]);
+  const [corporateMissingMigration, setCorporateMissingMigration] = useState(false);
+  const [registerModalOpen, setRegisterModalOpen] = useState(false);
+  const [myPassModalOpen, setMyPassModalOpen] = useState(false);
+  const [scannerModalOpen, setScannerModalOpen] = useState(false);
 
   const loadComments = useCallback(async () => {
     setLoadingComments(true);
@@ -68,14 +99,118 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
     }
   }, [event.id]);
 
+  const loadCorporateData = useCallback(async () => {
+    try {
+      const [teamRes, regRes, taskList] = await Promise.all([
+        eventService.listTeams(event.id),
+        eventService.listRegistrations(event.id),
+        eventService.listTasks(event.id),
+      ]);
+      if (teamRes.missingTable || regRes.missingTable) {
+        setCorporateMissingMigration(true);
+        setTeams([]);
+        setRegistrations([]);
+        setTasks([]);
+        return;
+      }
+      setCorporateMissingMigration(false);
+      setTeams(teamRes.teams);
+      setRegistrations(regRes.registrations);
+      setTasks(taskList);
+    } catch (err) {
+      console.error('Failed to load event operations data:', err);
+    }
+  }, [event.id]);
+
   useEffect(() => {
     void loadComments();
-  }, [loadComments]);
+    void loadCorporateData();
+  }, [loadComments, loadCorporateData]);
+
+  // Live Realtime updates for event-day check-ins, registrations, teams, and tasks
+  useEffect(() => {
+    if (corporateMissingMigration) return;
+    const supabase = getSupabaseClient();
+    const channel = supabase
+      .channel(`event-ops-${event.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'event_registrations', filter: `event_id=eq.${event.id}` },
+        () => {
+          void loadCorporateData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'event_teams', filter: `event_id=eq.${event.id}` },
+        () => {
+          void loadCorporateData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'event_team_members', filter: `event_id=eq.${event.id}` },
+        () => {
+          void loadCorporateData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'event_tasks', filter: `event_id=eq.${event.id}` },
+        () => {
+          void loadCorporateData();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [event.id, corporateMissingMigration, loadCorporateData]);
 
   const isPrimaryHost = event.creator_id === currentUserId;
   const isHost = useMemo(
     () => isPrimaryHost || event.hosts.some((h) => h.user_id === currentUserId),
     [event.hosts, currentUserId, isPrimaryHost]
+  );
+
+  const myTeams = useMemo(
+    () => teams.filter((t) => t.members.some((m) => m.user_id === currentUserId)),
+    [teams, currentUserId]
+  );
+
+  const canViewRoster = useMemo(
+    () =>
+      isHost ||
+      myTeams.some(
+        (t) => t.can_view_registrations || t.can_manage_registrations || t.can_checkin
+      ),
+    [isHost, myTeams]
+  );
+
+  const canManageRegistrations = useMemo(
+    () => isHost || myTeams.some((t) => t.can_manage_registrations),
+    [isHost, myTeams]
+  );
+
+  const canCheckIn = useMemo(
+    () => isHost || myTeams.some((t) => t.can_checkin),
+    [isHost, myTeams]
+  );
+
+  const myRegistration = useMemo(
+    () => registrations.find((r) => r.user_id === currentUserId) ?? null,
+    [registrations, currentUserId]
+  );
+
+  const activeRegCount = useMemo(
+    () => registrations.filter((r) => r.status !== 'cancelled').length,
+    [registrations]
+  );
+
+  const pendingRegCount = useMemo(
+    () => registrations.filter((r) => r.status === 'pending').length,
+    [registrations]
   );
 
   const myRsvp = useMemo(
@@ -247,6 +382,171 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
     }
   };
 
+  // Corporate Event Handlers
+  const handleSubmitRegistration = async (formData: Record<string, string>) => {
+    const res = await eventService.registerForEvent(event.id, formData);
+    await Promise.all([loadCorporateData(), onRefreshEvents()]);
+    if (res.status === 'pending') {
+      showToast('Registration submitted — awaiting organizer approval.', 'info');
+    } else if (res.status === 'waitlist') {
+      showToast('Event is full — you were added to the waitlist.', 'info');
+    } else {
+      showToast(`Registered! Your entry pass is ${res.pass_code}.`, 'success');
+      setMyPassModalOpen(true);
+    }
+  };
+
+  const handleCancelRegistration = async () => {
+    try {
+      await eventService.cancelRegistration(event.id);
+      await Promise.all([loadCorporateData(), onRefreshEvents()]);
+      showToast('Your registration was cancelled.', 'info');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to cancel registration.', 'error');
+    }
+  };
+
+  const handleReviewRegistration = async (
+    registrationId: string,
+    decision: 'approved' | 'rejected'
+  ) => {
+    try {
+      await eventService.reviewRegistration(registrationId, decision);
+      await Promise.all([loadCorporateData(), onRefreshEvents()]);
+      showToast(
+        decision === 'approved' ? 'Registration approved!' : 'Registration rejected.',
+        decision === 'approved' ? 'success' : 'info'
+      );
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to review registration.', 'error');
+    }
+  };
+
+  const handleToggleCheckIn = async (registrationId: string, checkedIn: boolean) => {
+    try {
+      await eventService.setAttendeeCheckIn(registrationId, checkedIn);
+      await loadCorporateData();
+      showToast(checkedIn ? 'Attendee marked as joined!' : 'Check-in undone.', 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to update check-in.', 'error');
+    }
+  };
+
+  const handleCheckInPassCode = async (passCode: string) => {
+    const result = await eventService.checkInByPassCode(event.id, passCode);
+    if (result.ok) {
+      await loadCorporateData();
+    }
+    return result;
+  };
+
+  const handleToggleRequireApproval = async (requireApproval: boolean) => {
+    try {
+      await eventService.updateRegistrationSettings(event.id, {
+        registrationEnabled: event.registration_enabled ?? true,
+        requireApproval,
+      });
+      await onRefreshEvents();
+      showToast(
+        requireApproval
+          ? 'New registrations now require approval.'
+          : 'New registrations are now auto-approved.',
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to update setting.', 'error');
+    }
+  };
+
+  const handleCreateTeam = async (params: {
+    name: string;
+    category: EventTeamCategory;
+    description: string;
+    color: string;
+    canViewRegistrations: boolean;
+    canManageRegistrations: boolean;
+    canCheckin: boolean;
+  }) => {
+    try {
+      await eventService.createTeam(event.id, params);
+      await loadCorporateData();
+      showToast(`Team "${params.name}" created.`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to create team.', 'error');
+    }
+  };
+
+  const handleDeleteTeam = async (teamId: string) => {
+    try {
+      await eventService.deleteTeam(teamId);
+      await loadCorporateData();
+      showToast('Team deleted.', 'info');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to delete team.', 'error');
+    }
+  };
+
+  const handleUpsertTeamMember = async (
+    teamId: string,
+    userId: string,
+    role: EventTeamRole
+  ) => {
+    try {
+      await eventService.upsertTeamMember(teamId, userId, role);
+      await loadCorporateData();
+      showToast('Team roster updated.', 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to update team member.', 'error');
+    }
+  };
+
+  const handleRemoveTeamMember = async (teamId: string, userId: string) => {
+    try {
+      await eventService.removeTeamMember(teamId, userId);
+      await loadCorporateData();
+      showToast('Member removed from team.', 'info');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to remove member.', 'error');
+    }
+  };
+
+  const handleCreateTask = async (
+    teamId: string,
+    params: {
+      title: string;
+      notes: string;
+      assigneeId: string | null;
+      priority: EventTaskPriority;
+      dueAt: string | null;
+    }
+  ) => {
+    try {
+      await eventService.createTask(teamId, params);
+      await loadCorporateData();
+      showToast('Task added.', 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to create task.', 'error');
+    }
+  };
+
+  const handleUpdateTaskStatus = async (taskId: string, status: EventTaskStatus) => {
+    try {
+      await eventService.updateTaskStatus(taskId, status);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to update task.', 'error');
+    }
+  };
+
+  const handleDeleteTask = async (taskId: string) => {
+    try {
+      await eventService.deleteTask(taskId);
+      await loadCorporateData();
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Unable to delete task.', 'error');
+    }
+  };
+
   const capacityPercent =
     event.capacity && event.capacity > 0
       ? Math.min(100, Math.round((goingRsvps.length / event.capacity) * 100))
@@ -374,6 +674,39 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
 
         {/* RSVP & Action Controls */}
         <div className="flex flex-wrap items-center gap-2">
+          {!isCancelled && !corporateMissingMigration && (
+            myRegistration && myRegistration.status !== 'cancelled' ? (
+              <button
+                type="button"
+                onClick={() => setMyPassModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                <span>My QR Pass ({myRegistration.pass_code})</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setRegisterModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--cf-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--cf-accent-ink)] hover:bg-[var(--cf-accent-hover)]"
+              >
+                <ClipboardCheck className="h-3.5 w-3.5" />
+                <span>Register</span>
+              </button>
+            )
+          )}
+
+          {canCheckIn && !isCancelled && !corporateMissingMigration && (
+            <button
+              type="button"
+              onClick={() => setScannerModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-500 hover:bg-emerald-500/25"
+            >
+              <ScanLine className="h-3.5 w-3.5" />
+              <span>Scan Check-In</span>
+            </button>
+          )}
+
           {!isCancelled && !isPast && (
             <>
               <button
@@ -549,7 +882,125 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
           </div>
         )}
 
-        {/* Two-column Body: About + Discussion | Hosts + Attendees */}
+        {/* Section Tabs: Overview | Registration & Check-In | Teams & Tasks */}
+        <div className="flex items-center gap-1.5 border-b border-[var(--cf-border)] pb-2 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setActiveTab('overview')}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'overview'
+                ? 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]'
+            }`}
+          >
+            <Calendar className="h-3.5 w-3.5" />
+            <span>Overview</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('registrations')}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'registrations'
+                ? 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]'
+            }`}
+          >
+            <ClipboardCheck className="h-3.5 w-3.5" />
+            <span>Registration &amp; Check-In</span>
+            {canViewRoster && activeRegCount > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
+                  activeTab === 'registrations'
+                    ? 'bg-white/20 text-[var(--cf-accent-ink)]'
+                    : 'bg-[var(--cf-surface)] text-[var(--cf-ink)]'
+                }`}
+              >
+                {activeRegCount}
+              </span>
+            )}
+            {canManageRegistrations && pendingRegCount > 0 && (
+              <span className="h-2 w-2 rounded-full bg-amber-400" title={`${pendingRegCount} pending approval`} />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('teams')}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'teams'
+                ? 'bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                : 'text-[var(--cf-muted)] hover:bg-[var(--cf-surface)] hover:text-[var(--cf-ink)]'
+            }`}
+          >
+            <Briefcase className="h-3.5 w-3.5" />
+            <span>Teams &amp; Tasks</span>
+            {teams.length > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
+                  activeTab === 'teams'
+                    ? 'bg-white/20 text-[var(--cf-accent-ink)]'
+                    : 'bg-[var(--cf-surface)] text-[var(--cf-ink)]'
+                }`}
+              >
+                {teams.length}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Corporate Migration Pending Notice */}
+        {activeTab !== 'overview' && corporateMissingMigration && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-[var(--cf-ink)] space-y-1">
+            <p className="font-semibold">Corporate Event Database Migration Needed</p>
+            <p className="text-[var(--cf-muted)]">
+              Run <code className="font-mono text-[var(--cf-ink)]">supabase/migrations/009_corporate_events.sql</code> in your Supabase SQL Editor to enable Event Teams, Tasks, Registrations, and QR Check-In.
+            </p>
+          </div>
+        )}
+
+        {/* Tab 2: Registration & Check-In */}
+        {activeTab === 'registrations' && !corporateMissingMigration && (
+          <EventRegistrationsTab
+            event={event}
+            registrations={registrations}
+            myRegistration={myRegistration}
+            isHost={isHost}
+            canViewRoster={canViewRoster}
+            canManageRegistrations={canManageRegistrations}
+            canCheckIn={canCheckIn}
+            onOpenRegisterModal={() => setRegisterModalOpen(true)}
+            onOpenMyPassModal={() => setMyPassModalOpen(true)}
+            onOpenScannerModal={() => setScannerModalOpen(true)}
+            onCancelMyRegistration={handleCancelRegistration}
+            onReviewRegistration={handleReviewRegistration}
+            onToggleCheckIn={handleToggleCheckIn}
+            onCheckInPassCode={handleCheckInPassCode}
+            onToggleRequireApproval={handleToggleRequireApproval}
+          />
+        )}
+
+        {/* Tab 3: Teams & Tasks */}
+        {activeTab === 'teams' && !corporateMissingMigration && (
+          <EventTeamsTab
+            event={event}
+            currentUserId={currentUserId}
+            contacts={contacts}
+            teams={teams}
+            tasks={tasks}
+            isHost={isHost}
+            onCreateTeam={handleCreateTeam}
+            onDeleteTeam={handleDeleteTeam}
+            onUpsertTeamMember={handleUpsertTeamMember}
+            onRemoveTeamMember={handleRemoveTeamMember}
+            onCreateTask={handleCreateTask}
+            onUpdateTaskStatus={handleUpdateTaskStatus}
+            onDeleteTask={handleDeleteTask}
+          />
+        )}
+
+        {/* Tab 1: Overview (About + Discussion | Hosts + Attendees) */}
+        {activeTab === 'overview' && (
         <div className="grid gap-5 lg:grid-cols-[1fr_260px]">
           <div className="space-y-5 min-w-0">
             <section className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-4 space-y-1.5">
@@ -721,7 +1172,31 @@ export const EventDetailPanel: React.FC<EventDetailPanelProps> = ({
             </section>
           </div>
         </div>
+        )}
       </div>
+
+      <EventRegistrationModal
+        open={registerModalOpen}
+        event={event}
+        existingRegistration={myRegistration}
+        onClose={() => setRegisterModalOpen(false)}
+        onSubmit={handleSubmitRegistration}
+      />
+
+      <EventPassQrModal
+        open={myPassModalOpen}
+        event={event}
+        registration={myRegistration}
+        onClose={() => setMyPassModalOpen(false)}
+      />
+
+      <EventPassScannerModal
+        open={scannerModalOpen}
+        eventId={event.id}
+        eventTitle={event.title}
+        onClose={() => setScannerModalOpen(false)}
+        onCheckInPassCode={handleCheckInPassCode}
+      />
 
       <ConfirmDialog
         open={confirmCancel}

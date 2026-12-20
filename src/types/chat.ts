@@ -485,6 +485,105 @@ export type EventRecurrence = 'none' | 'daily' | 'weekly' | 'monthly';
 export type EventStatus = 'scheduled' | 'live' | 'ended' | 'cancelled';
 export type EventRsvpStatus = 'going' | 'interested' | 'not_going' | 'waitlist' | 'invited';
 
+export interface EventRegistrationField {
+  key: string;
+  label: string;
+  required: boolean;
+}
+
+export type EventTeamCategory =
+  | 'registration'
+  | 'security'
+  | 'decor'
+  | 'logistics'
+  | 'media'
+  | 'hospitality'
+  | 'technical'
+  | 'custom';
+
+export type EventTeamRole = 'lead' | 'member';
+
+export interface EventTeamMember {
+  team_id: string;
+  event_id: string;
+  user_id: string;
+  role: EventTeamRole;
+  added_by: string | null;
+  added_at: string;
+  profile?: Pick<Profile, 'id' | 'full_name' | 'username' | 'avatar_url'>;
+}
+
+export interface EventTeam {
+  id: string;
+  event_id: string;
+  name: string;
+  category: EventTeamCategory;
+  description: string;
+  color: string;
+  can_view_registrations: boolean;
+  can_manage_registrations: boolean;
+  can_checkin: boolean;
+  created_by: string;
+  created_at: string;
+  members: EventTeamMember[];
+}
+
+export type EventTaskStatus = 'todo' | 'in_progress' | 'done';
+export type EventTaskPriority = 'low' | 'medium' | 'high';
+
+export interface EventTask {
+  id: string;
+  event_id: string;
+  team_id: string;
+  title: string;
+  notes: string;
+  assignee_id: string | null;
+  status: EventTaskStatus;
+  priority: EventTaskPriority;
+  due_at: string | null;
+  completed_at: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  assignee?: Pick<Profile, 'id' | 'full_name' | 'username' | 'avatar_url'> | null;
+}
+
+export type EventRegistrationStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'waitlist'
+  | 'cancelled';
+
+export interface EventRegistration {
+  id: string;
+  event_id: string;
+  user_id: string;
+  status: EventRegistrationStatus;
+  pass_code: string;
+  form_data: Record<string, string>;
+  checked_in: boolean;
+  checked_in_at: string | null;
+  checked_in_by: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  registered_at: string;
+  updated_at: string;
+  profile?: Pick<Profile, 'id' | 'full_name' | 'username' | 'avatar_url'>;
+  checked_in_by_profile?: Pick<Profile, 'id' | 'full_name' | 'username'> | null;
+}
+
+export interface EventCheckInResult {
+  ok: boolean;
+  already_checked_in?: boolean;
+  registration_id?: string;
+  attendee_name?: string;
+  status?: EventRegistrationStatus;
+  pass_code?: string;
+  checked_in_at?: string;
+  message: string;
+}
+
 export interface EventHost {
   event_id: string;
   user_id: string;
@@ -531,6 +630,9 @@ export interface BuzzEvent {
   room_enabled: boolean;
   room_id: string | null;
   status: EventStatus;
+  registration_enabled?: boolean;
+  require_approval?: boolean;
+  registration_fields?: EventRegistrationField[];
   created_at: string;
   updated_at: string;
   community?: { id: string; name: string } | null;

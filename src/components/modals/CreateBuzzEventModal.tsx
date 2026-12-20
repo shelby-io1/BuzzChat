@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Briefcase,
   Calendar,
   Check,
   Globe,
@@ -11,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { Avatar } from '../ui/Avatar';
+import { EVENT_TEAM_PRESETS, type EventTeamPreset } from '../../utils/eventPresets';
 import type {
   Community,
   Contact,
@@ -39,6 +41,9 @@ interface CreateBuzzEventModalProps {
     coverColor: string;
     roomEnabled: boolean;
     inviteUserIds: string[];
+    registrationEnabled: boolean;
+    requireApproval: boolean;
+    presetTeams: EventTeamPreset[];
   }) => Promise<void>;
 }
 
@@ -84,6 +89,11 @@ export const CreateBuzzEventModal: React.FC<CreateBuzzEventModalProps> = ({
   const [capacityInput, setCapacityInput] = useState('');
   const [coverColor, setCoverColor] = useState(COVER_COLORS[1]);
   const [roomEnabled, setRoomEnabled] = useState(true);
+  const [registrationEnabled, setRegistrationEnabled] = useState(true);
+  const [requireApproval, setRequireApproval] = useState(false);
+  const [selectedTeamCategories, setSelectedTeamCategories] = useState<Set<string>>(
+    () => new Set(['registration', 'security', 'decor'])
+  );
   const [selectedInviteIds, setSelectedInviteIds] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -104,11 +114,23 @@ export const CreateBuzzEventModal: React.FC<CreateBuzzEventModalProps> = ({
     setCapacityInput('');
     setCoverColor(COVER_COLORS[1]);
     setRoomEnabled(true);
+    setRegistrationEnabled(true);
+    setRequireApproval(false);
+    setSelectedTeamCategories(new Set(['registration', 'security', 'decor']));
     setSelectedInviteIds(new Set());
     setError(null);
   }, [open, defaultCommunityId, communities]);
 
   if (!open) return null;
+
+  const toggleTeamCategory = (cat: string) => {
+    setSelectedTeamCategories((prev) => {
+      const next = new Set(prev);
+      if (next.has(cat)) next.delete(cat);
+      else next.add(cat);
+      return next;
+    });
+  };
 
   const toggleInvite = (userId: string) => {
     setSelectedInviteIds((prev) => {
@@ -169,6 +191,11 @@ export const CreateBuzzEventModal: React.FC<CreateBuzzEventModalProps> = ({
         coverColor,
         roomEnabled: eventMode === 'online' && roomEnabled,
         inviteUserIds: Array.from(selectedInviteIds),
+        registrationEnabled,
+        requireApproval,
+        presetTeams: EVENT_TEAM_PRESETS.filter((p) =>
+          selectedTeamCategories.has(p.category)
+        ),
       });
       onClose();
     } catch (err: unknown) {
@@ -458,6 +485,64 @@ export const CreateBuzzEventModal: React.FC<CreateBuzzEventModalProps> = ({
               placeholder="Leave blank for unlimited"
               className="mt-1 w-full rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-2 text-xs text-[var(--cf-ink)] placeholder:text-[var(--cf-muted)] focus:border-[var(--cf-accent)] focus:outline-none"
             />
+          </div>
+
+          {/* Corporate Operations: Registration & Starter Teams */}
+          <div className="rounded-xl border border-[var(--cf-border)] bg-[var(--cf-surface)] p-3.5 space-y-3">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--cf-ink)]">
+              <Briefcase className="h-3.5 w-3.5 text-[var(--cf-accent)]" />
+              <span>Registration &amp; Organizing Teams</span>
+            </div>
+
+            <div className="space-y-2">
+              <label className="flex items-center justify-between gap-2 text-xs text-[var(--cf-ink)] cursor-pointer">
+                <span>Enable attendee registration &amp; QR check-in passes</span>
+                <input
+                  type="checkbox"
+                  checked={registrationEnabled}
+                  onChange={(e) => setRegistrationEnabled(e.target.checked)}
+                  className="accent-[var(--cf-accent)]"
+                />
+              </label>
+
+              {registrationEnabled && (
+                <label className="flex items-center justify-between gap-2 text-xs text-[var(--cf-muted)] cursor-pointer">
+                  <span>Require organizer / Registration Team approval before issuing pass</span>
+                  <input
+                    type="checkbox"
+                    checked={requireApproval}
+                    onChange={(e) => setRequireApproval(e.target.checked)}
+                    className="accent-[var(--cf-accent)]"
+                  />
+                </label>
+              )}
+            </div>
+
+            <div className="space-y-1.5 pt-1 border-t border-[var(--cf-border)]/60">
+              <p className="text-[11px] font-medium text-[var(--cf-muted)]">
+                Auto-create event teams (you can customize or add more anytime):
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {EVENT_TEAM_PRESETS.map((preset) => {
+                  const active = selectedTeamCategories.has(preset.category);
+                  return (
+                    <button
+                      key={preset.category}
+                      type="button"
+                      onClick={() => toggleTeamCategory(preset.category)}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        active
+                          ? 'border-[var(--cf-accent)] bg-[var(--cf-accent)] text-[var(--cf-accent-ink)]'
+                          : 'border-[var(--cf-border)] bg-[var(--cf-canvas)] text-[var(--cf-ink)] hover:bg-[var(--cf-surface-hover)]'
+                      }`}
+                    >
+                      {active && <Check className="h-3 w-3" />}
+                      <span>{preset.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           {/* Optional Invites */}

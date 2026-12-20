@@ -1525,21 +1525,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     }
   };
 
-  const handleCreateEvent = async (params: {
-    title: string;
-    description: string;
-    visibility: EventVisibility;
-    eventMode: EventMode;
-    location: string;
-    startsAt: string;
-    endsAt: string;
-    recurrence: EventRecurrence;
-    capacity: number | null;
-    communityId: string | null;
-    coverColor: string;
-    roomEnabled: boolean;
-    inviteUserIds: string[];
-  }) => {
+  const handleCreateEvent = async (
+    params: Parameters<typeof eventService.createEvent>[0]
+  ) => {
     const eventId = await eventService.createEvent(params);
     await loadEvents();
     setActiveTab('hub');
